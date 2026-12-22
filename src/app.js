@@ -138,9 +138,8 @@ $$('[data-decimals]').forEach(el=>el.onchange=()=>{appSettings[el.dataset.decima
 $('#settingGroundHeight').onchange=()=>{const v=Number($('#settingGroundHeight').value);appSettings.groundHeight=Number.isFinite(v)?(appSettings.groundHeightUnit==='m'?v:v*0.3048):0;commitSettings();inspect()};
 $('#settingGroundHeightUnit').onchange=e=>{appSettings.groundHeightUnit=e.target.value==='m'?'m':'ft';commitSettings();inspect()};
 $('#useTerrainHeight').onclick=async()=>{const pts=groundSelectionPoints();if(!pts)return message('Select a line or side first');try{const profile=await window.northstarTerrain.profile(pts);const mean=profile.samples.reduce((sum,s)=>sum+s.elevation,0)/profile.samples.length;appSettings.groundHeight=mean;appSettings.groundHeightUnit='m';commitSettings();inspect();message('Project height set to '+groundHeightText()+' from the terrain profile')}catch(error){message(error&&error.message||'Terrain elevation is unavailable for this selection')}};
-$('#settingsBtn').onclick=()=>{syncSettingsUI();showSettingsView('home');$('#settingsDialog').showModal()};
-$('#openAppearance')?.addEventListener('click',()=>{syncSettingsUI();showSettingsView('appearance')});['#backToSettings','#appearanceBack','#closeAppearance'].forEach(id=>{const b=$(id);if(b)b.onclick=()=>showSettingsView('home')});
-$('#doneAppearance')?.addEventListener('click',()=>$('#settingsDialog').close());
+$('#settingsBtn').onclick=()=>{syncSettingsUI();$('#settingsDialog').showModal()};
+$$('[data-settings-tab]').forEach(b=>b.onclick=()=>showSettingsTab(b.dataset.settingsTab));
 $('#settingPointColorHex')?.addEventListener('change',e=>{const raw=String(e.target.value||'').trim();if(!/^#?[0-9a-f]{6}$/i.test(raw)){e.target.value=pointColor();message('Enter a colour as #rrggbb');return}appSettings.pointColor='#'+raw.replace('#','').toLowerCase();commitSettings()});
 $('#settingPointColorHex')?.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();e.target.blur()}});
 $('#closeSettings').onclick=$('#doneSettings').onclick=()=>$('#settingsDialog').close();
@@ -186,9 +185,21 @@ $('#exportPointsBtn').onclick=()=>{renderExportPoints();$('#exportDialog').showM
 $('#closeExportDialog').onclick=()=>$('#exportDialog').close();
 $('#exportPointChoices').onchange=updateExportCount;
 $('#toggleExportPoints').onclick=()=>{let selectAll=exportPointsSelected().length!==S.points.length;$$('#exportPointChoices input').forEach(el=>el.checked=selectAll);updateExportCount()};
-/* Whole-project DXF for CADCraft. Coordinates go to the project CRS (or a UTM
-   zone when the project CRS is geographic), scaled by the ground factor so the
-   drawing measures what Northstar shows. Labels carry the project unit. */
+/* Whole-project DXF for CADCraft. Positions go to the project CRS (or a UTM
+   zone when the project CRS is geographic). Labels are geodesic (times the
+   ground factor), so the grid geometry is divided by the local grid scale about
+   the first waypoint to make the drawing measure what the labels say. */
+function dxfGridScale(points,projection,unitMetres){
+  const G=window.northstarGeodesy;
+  if(!G||!G.lengthMeters||!points.length||projection.label==='WGS 84')return 1;
+  const lat=points.reduce((s,p)=>s+p.lat,0)/points.length,lon=points.reduce((s,p)=>s+p.lon,0)/points.length,d=0.0005;
+  const scales=[[[lon-d,lat],[lon+d,lat]],[[lon,lat-d],[lon,lat+d]]].map(([a,b])=>{
+    const p=projection.point({lon:a[0],lat:a[1]}),q=projection.point({lon:b[0],lat:b[1]});
+    return p&&q?Math.hypot(q.easting-p.easting,q.northing-p.northing)*unitMetres/G.lengthMeters('geographiclib',a,b):NaN;
+  });
+  const k=(scales[0]+scales[1])/2;
+  return Number.isFinite(k)&&k>0?k:1;
+}
 function buildDXFProject(){
   const C=window.northstarCRS,G=window.northstarGeodesy;
   const points=S.points.filter(p=>p&&Number.isFinite(p.lat)&&Number.isFinite(p.lon));
@@ -199,12 +210,15 @@ function buildDXFProject(){
   const unit=C&&C.get(crsLabel)&&C.units(crsLabel)==='US ft'?'usft':'m';
   const areaUnit=unit==='usft'?'ft2':'m2';
   const ground=appSettings.groundMode===true?groundFactor(appSettings.groundHeight):1;
+  const unitMetres=unit==='usft'?1200/3937:1;
+  const scale=ground/dxfGridScale(points,projection,unitMetres);
   const anchor=points.length?projection.point(points[0]):null;
   const originX=anchor?Number(anchor.easting):0,originY=anchor?Number(anchor.northing):0;
   const projected=new Map();
-  points.forEach(p=>{const q=projection.point(p);if(!q||!Number.isFinite(q.easting)||!Number.isFinite(q.northing))return;projected.set(p.id,{x:originX+(q.easting-originX)*ground,y:originY+(q.northing-originY)*ground,name:p.name,lat:p.lat,lon:p.lon})});
+  points.forEach(p=>{const q=projection.point(p);if(!q||!Number.isFinite(q.easting)||!Number.isFinite(q.northing))return;projected.set(p.id,{x:originX+(q.easting-originX)*scale,y:originY+(q.northing-originY)*scale,name:p.name,lat:p.lat,lon:p.lon})});
   const model={name:S.workspaceName||'Northstar project',points:[],polylines:[],sides:[],angles:[],areas:[],notes:[]};
   points.forEach(p=>{const q=projected.get(p.id);if(q)model.points.push({x:q.x,y:q.y,name:p.name})});
+  let worst=0;
   lines.forEach(line=>{
     const verts=(line.ids||[]).map(id=>projected.get(id)).filter(Boolean);
     if(verts.length<2)return;
@@ -219,6 +233,7 @@ function buildDXFProject(){
       const metres=G&&G.lengthMeters?G.lengthMeters('geographiclib',[a.lon,a.lat],[b.lon,b.lat]):null;
       const az=G&&G.forwardAzimuth?G.forwardAzimuth('geographiclib',[a.lon,a.lat],[b.lon,b.lat]):null;
       const value=metres==null||!Number.isFinite(metres)?null:metres*ground;
+      if(value>0)worst=Math.max(worst,Math.abs(Math.hypot(b.x-a.x,b.y-a.y)*unitMetres/value-1));
       model.sides.push({a:{x:a.x,y:a.y},b:{x:b.x,y:b.y},shift:closed?-winding*2.4:2.4,label:value==null?'':formatUnitValue(value,unit,2),bearing:az==null||!Number.isFinite(az)?'':dxfBearingText(az)});
     }
     if(closed){
@@ -240,8 +255,11 @@ function buildDXFProject(){
     model.name+' - Northstar Field CAD project',
     'Coordinate system: '+crsLabel,
     'Drawing units: '+(unit==='usft'?'US survey feet':'metres')+'. Distances and areas use the same unit.',
+    'Distances and areas are geodesic (WGS 84 ellipsoid)'+(ground===1?'.':', reduced to ground.'),
+    'Geometry: grid positions scaled by '+scale.toFixed(8)+' about '+(points.length?points[0].name:'origin')+' to match the labels; not true grid coordinates.',
+    'Largest drawn-to-labelled side difference: '+Math.ceil(worst*1e6)+' ppm.',
     'Ground reduction: '+(ground===1?'not applied':'applied at '+groundHeightText()+' (factor '+ground.toFixed(8)+')'),
-    'Bearings are true north on WGS 84. Interior angles run inside each closed parcel.',
+    'Bearings are true north on WGS 84; the drawing Y axis is grid north. Interior angles run inside each closed parcel.',
     points.length+' waypoints, '+lines.length+' lines and parcels, '+model.sides.length+' sides.',
     'Exported '+new Date().toISOString().slice(0,10)+'. Reference only, not a legal survey.'
   ];

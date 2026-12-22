@@ -11,7 +11,7 @@
     "test": "npm run test:partition && npm run test:tables && npm run test:budget && npm run test:dxf && npm run test:bridge && npm run test:position && npm run test:rust",
     "test:partition": "node --test tests/partition-regression.test.mjs",
     "test:tables": "node --test tests/table-import.test.mjs",
-    "test:dxf": "node --test tests/dxf-project.test.mjs",
+    "test:dxf": "node --test tests/dxf-project.test.mjs tests/dxf-project-scale.test.mjs",
     "test:bridge": "node --test tests/desktop-bridge.test.mjs",
     "test:position": "node --test tests/position-math.test.mjs",
     "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml",

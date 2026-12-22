@@ -948,12 +948,17 @@
     const baseUp = Number(position.height);
     const frame = position.frame || 'unknown';
     const epoch = position.epoch ? ' at epoch ' + position.epoch : '';
+    // A published NGS coordinate is already the ARP. '*' would make RTKLIB add the
+    // base header's antenna height on top of it. Other sources keep the header height.
+    const baseIsArp = position.source === 'ngs';
     return [
       '# Northstar GNSS correction job',
       '# Generated ' + new Date().toISOString(),
       '# RTKLIB 2.4.3 or newer.',
       '# Base position frame: ' + frame + epoch + '. The corrected .pos inherits this frame.',
-      '# Heights are ellipsoidal. The station coordinate is the antenna reference point (ARP).',
+      '# Heights are ellipsoidal. ' + (baseIsArp
+        ? 'The station coordinate is the antenna reference point (ARP).'
+        : 'The base antenna delta comes from the base RINEX header.'),
       rtkOption('pos1-posmode', options.posMode),
       rtkOption('pos1-frequency', frequency),
       rtkOption('pos1-soltype', options.solutionType),
@@ -984,7 +989,7 @@
       rtkOption('ant2-pos1', Number.isFinite(baseLat) ? baseLat.toFixed(10) : '0'),
       rtkOption('ant2-pos2', Number.isFinite(baseLon) ? baseLon.toFixed(10) : '0'),
       rtkOption('ant2-pos3', Number.isFinite(baseUp) ? baseUp.toFixed(4) : '0'),
-      rtkOption('ant2-anttype', '*'),
+      rtkOption('ant2-anttype', baseIsArp ? '' : '*'),
       rtkOption('ant2-antdele', '0'),
       rtkOption('ant2-antdeln', '0'),
       rtkOption('ant2-antdelu', '0'),
@@ -1041,7 +1046,9 @@
       'Reference position: ' + (basePosition.label || basePosition.source || '—'),
       'Reference frame: ' + (basePosition.frame || 'not stated') + (basePosition.epoch ? ' · epoch ' + basePosition.epoch : ''),
       'Output frame: ' + (basePosition.frame || 'not stated') + ' · heights ellipsoidal',
-      'Base coordinate: ARP (antenna reference point)',
+      basePosition.source === 'ngs'
+        ? 'Base coordinate: ARP (antenna reference point)'
+        : 'Base coordinate: mark; the base RINEX antenna height is added',
       'Mode:    ' + options.posMode + ' · ' + options.frequency + ' · elevation mask ' + options.elevationMask + '°',
       '',
       'Checks',

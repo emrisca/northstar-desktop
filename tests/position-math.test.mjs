@@ -1,7 +1,11 @@
 // Each case here once put a point or a boundary in the wrong place.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdtempSync, rmSync, existsSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 
 const read = name => readFileSync(new URL(`../src/${name}`, import.meta.url), 'utf8');
@@ -130,4 +134,103 @@ test('the plan sheet prints true bearings, distances and interior angles', () =>
   for (const angle of angles) assert.match(angle, /^(89°59|90°00)/);
   const pdf = context.northstarPlan.toPDF(plan);
   assert.ok(pdf.startsWith('%PDF-1.4') && /^[\x00-\x7f]*$/.test(pdf));
+});
+
+// Antenna height, end to end through the bundled engine. Rover and base are the
+// same antenna (zero baseline), so the rover's marker height is known exactly.
+function zeroBaseline() {
+  const C = 299792458, MU = 3.986005e14, WE = 7.2921151467e-5, L1 = C / 1575.42e6;
+  const sqrtA = 5153.7, inc = 55 * Math.PI / 180, toe = 345600; // Thu 2026-01-01 00:00 GPST
+  const lat = 34 * Math.PI / 180, lon = -118 * Math.PI / 180, height = 100;
+  const e2 = 6.69437999014e-3, N = 6378137 / Math.sqrt(1 - e2 * Math.sin(lat) ** 2);
+  const site = [(N + height) * Math.cos(lat) * Math.cos(lon), (N + height) * Math.cos(lat) * Math.sin(lon),
+    (N * (1 - e2) + height) * Math.sin(lat)];
+  const sats = [];
+  for (let plane = 0; plane < 6; plane++) {
+    for (let slot = 0; slot < 8; slot++) sats.push({ om: plane * Math.PI / 3, m0: slot * Math.PI / 4 + plane * 0.4 });
+  }
+  const position = (s, t) => {
+    const u = s.m0 + Math.sqrt(MU / sqrtA ** 6) * t, om = s.om - WE * (t + toe);
+    const x = sqrtA ** 2 * Math.cos(u), y = sqrtA ** 2 * Math.sin(u);
+    return [x * Math.cos(om) - y * Math.cos(inc) * Math.sin(om),
+      x * Math.sin(om) + y * Math.cos(inc) * Math.cos(om), y * Math.sin(inc)];
+  };
+  const range = (s, t) => {
+    let tau = 0.075, r = 0, up = 0;
+    for (let i = 0; i < 5; i++) {
+      const p = position(s, t - tau), a = WE * tau;
+      const d = [p[0] * Math.cos(a) + p[1] * Math.sin(a) - site[0], p[1] * Math.cos(a) - p[0] * Math.sin(a) - site[1], p[2] - site[2]];
+      r = Math.hypot(...d);
+      up = (d[0] * site[0] + d[1] * site[1] + d[2] * site[2]) / r / Math.hypot(...site);
+      tau = r / C;
+    }
+    return { r, up };
+  };
+  const visible = sats.filter(s => range(s, 150).up > 0.3).map((s, i) => ({ ...s, prn: i + 1 }));
+  const head = (text, label) => text.padEnd(60) + label;
+  const num = v => v.toExponential(12).toUpperCase().padStart(19);
+  const nav = [head('     2.11           N: GPS NAV DATA', 'RINEX VERSION / TYPE'), head('', 'END OF HEADER')];
+  for (const s of visible) {
+    nav.push(`${String(s.prn).padStart(2)} 26  1  1  0  0  0.0${num(0)}${num(0)}${num(0)}`);
+    for (const row of [[1, 0, 0, s.m0], [0, 0, 0, sqrtA], [toe, 0, s.om, 0], [inc, 0, 0, 0], [0, 1, 2399, 0], [2, 0, 0, 1], [toe, 4, 0, 0]]) {
+      nav.push('   ' + row.map(num).join(''));
+    }
+  }
+  const obs = deltaH => {
+    const lines = [
+      head('     3.04           OBSERVATION DATA    G', 'RINEX VERSION / TYPE'),
+      head(site.map(v => v.toFixed(4).padStart(14)).join(''), 'APPROX POSITION XYZ'),
+      head([deltaH, 0, 0].map(v => v.toFixed(4).padStart(14)).join(''), 'ANTENNA: DELTA H/E/N'),
+      head('G    2 C1C L1C', 'SYS / # / OBS TYPES'),
+      head('  2026     1     1     0     0    0.0000000     GPS', 'TIME OF FIRST OBS'),
+      head('', 'END OF HEADER')
+    ];
+    for (let t = 0; t < 300; t += 30) {
+      lines.push(`> 2026 01 01 00 ${String(Math.floor(t / 60)).padStart(2, '0')} ${(t % 60).toFixed(7).padStart(10)}  0${String(visible.length).padStart(3)}`);
+      for (const s of visible) {
+        const { r } = range(s, t);
+        lines.push('G' + String(s.prn).padStart(2, '0') + [r, r / L1].map(v => v.toFixed(3).padStart(14) + ' 8').join(''));
+      }
+    }
+    return lines.join('\n') + '\n';
+  };
+  return { height, lat: 34, lon: -118, obs, nav: nav.join('\n') + '\n' };
+}
+
+const platform = { darwin: 'macos', win32: 'windows' }[process.platform];
+const engine = platform && fileURLToPath(new URL(
+  `../src-tauri/resources/rtklib/${platform}/bin/rnx2rtkp${platform === 'windows' ? '.exe' : ''}`, import.meta.url));
+
+function roverHeight(source) {
+  const job = zeroBaseline();
+  const { northstarPostprocess: P, northstarGNSS: G } = load('postprocess.js', 'gnss.js');
+  const rover = P.parseRinex(job.obs(2), 'rover.obs'), base = P.parseRinex(job.obs(1.5), 'base.obs');
+  const config = P.buildRtkConfig(rover, base,
+    { posMode: 'static', frequency: 'l1', solutionType: 'forward', elevationMask: 15, arMode: 'continuous', maxAge: 30, ephemeris: 'brdc' },
+    { basePosition: { lat: job.lat, lon: job.lon, height: job.height, source } });
+  const dir = mkdtempSync(join(tmpdir(), 'northstar-antenna-'));
+  try {
+    const files = { 'job.conf': config, 'rover.obs': job.obs(2), 'base.obs': job.obs(1.5), 'base.nav': job.nav };
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
+    execFileSync(engine, ['-k', 'job.conf', 'rover.obs', 'base.obs', 'base.nav', '-o', 'out.pos'], { cwd: dir, stdio: 'ignore' });
+    // The last static epoch. Noiseless synthetic phase stays float, which is
+    // still good to millimetres here.
+    const last = G.parsePos(readFileSync(join(dir, 'out.pos'), 'utf8')).epochs.at(-1);
+    assert.ok(last, 'no solution');
+    return last.height;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const skip = engine && existsSync(engine) ? false : 'no bundled RTKLIB for this platform';
+
+test('a published ARP base coordinate does not get the base antenna height again', { skip }, () => {
+  // Base ARP at 100 m, rover antenna 2 m above its mark.
+  near(roverHeight('ngs'), 98, 0.02, 'rover height');
+});
+
+test('a base mark from its RINEX header gets the base antenna height once', { skip }, () => {
+  // Base mark at 100 m, antenna 1.5 m above it, rover antenna 2 m above its mark.
+  near(roverHeight('rinex'), 99.5, 0.02, 'rover height');
 });
