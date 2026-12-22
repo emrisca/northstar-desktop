@@ -1,5 +1,9 @@
 name: Release
 
+# prepare (draft release) -> three platform builds in parallel -> publish.
+# The release stays a draft until every platform has built and verified, so the
+# app's updater never sees a half-finished release.
+
 on:
   push:
     tags:
@@ -9,88 +13,80 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  GH_REPO: ${{ github.repository }}
+
 jobs:
-  macos:
-    runs-on: macos-latest
-
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      id: ${{ steps.release.outputs.id }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - name: Check versions and create the draft release
+        id: release
+        run: |
+          version=$(jq -r .version src-tauri/tauri.conf.json)
+          tag="v$version"
+          for found in "$(jq -r .version package.json)" "$(sed -n 's/^version = "\(.*\)"/\1/p' src-tauri/Cargo.toml | head -1)"; do
+            [ "$found" = "$version" ] || { echo "::error::Version mismatch: $found and $version"; exit 1; }
+          done
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "$tag" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match app version $version"; exit 1
+          fi
+          draft=$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null || echo none)
+          if [ "$draft" = false ]; then
+            echo "::error::$tag is already published. Bump the version."; exit 1
+          fi
+          if [ "$draft" = none ]; then
+            printf '%s\n\n%s\n' \
+              "Download the installer below. Existing installs will offer this version from the app." \
+              "macOS: double-click a .northstar project, or use File > Open Project for a .northstar.json written by an older build. Windows/Linux: the package metadata declares both suffixes." > notes.md
+            gh release create "$tag" --draft --target "$GITHUB_SHA" --title "Northstar $tag" --notes-file notes.md
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "id=$(gh release view "$tag" --json databaseId --jq .databaseId)" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            args: ""
+          - os: windows-latest
+            args: ""
+          - os: ubuntu-22.04
+            args: --bundles deb,appimage
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
 
       - uses: dtolnay/rust-toolchain@stable
 
-      - run: npm ci
-
-      - run: npm test
-
-      - uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      - uses: Swatinem/rust-cache@v2
         with:
-          tagName: v__VERSION__
-          releaseName: Northstar v__VERSION__
-          releaseBody: "Download the installer below. Existing installs will offer this version from the app.\n\nmacOS: double-click a .northstar project, or use File > Open Project for a .northstar.json written by an older build. Windows/Linux: the package metadata declares both suffixes."
-          releaseDraft: false
-          prerelease: false
-          includeUpdaterJson: true
-
-      - run: npm run verify:package
-
-  windows:
-    needs: macos
-    runs-on: windows-latest
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: npm
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - run: npm ci
-
-      - run: npm test
-
-      - uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        with:
-          tagName: v__VERSION__
-          releaseName: Northstar v__VERSION__
-          releaseBody: "Download the installer below. Existing installs will offer this version from the app.\n\nmacOS: double-click a .northstar project, or use File > Open Project for a .northstar.json written by an older build. Windows/Linux: the package metadata declares both suffixes."
-          releaseDraft: false
-          prerelease: false
-          includeUpdaterJson: true
-          updaterJsonPreferNsis: true
-
-      - run: npm run verify:package
-
-  linux:
-    needs: windows
-    runs-on: ubuntu-22.04
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: npm
-
-      - uses: dtolnay/rust-toolchain@stable
+          workspaces: src-tauri
+          shared-key: release
+          # Only main writes caches that later tags can read.
+          save-if: "false"
 
       - name: Install the Linux desktop build prerequisites
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y \
@@ -101,6 +97,7 @@ jobs:
       - run: npm ci
 
       - name: Build the Linux RTKLIB bundle
+        if: runner.os == 'Linux'
         run: scripts/bundle-rtklib-linux.sh
 
       - run: npm test
@@ -111,12 +108,24 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
-          tagName: v__VERSION__
-          releaseName: Northstar v__VERSION__
-          releaseBody: "Download the installer below. Existing installs will offer this version from the app.\n\nmacOS: double-click a .northstar project, or use File > Open Project for a .northstar.json written by an older build. Windows/Linux: the package metadata declares both suffixes."
-          releaseDraft: false
-          prerelease: false
-          includeUpdaterJson: true
-          args: --bundles deb,appimage
+          releaseId: ${{ needs.prepare.outputs.id }}
+          # Written once by the publish job, so parallel builds cannot overwrite each other.
+          includeUpdaterJson: false
+          args: ${{ matrix.args }}
 
       - run: npm run verify:package
+
+  publish:
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ needs.prepare.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Write latest.json and publish
+        run: |
+          gh release download "$TAG" --pattern '*.sig' --dir signatures
+          node scripts/updater-manifest.mjs "$TAG" signatures > latest.json
+          gh release upload "$TAG" latest.json --clobber
+          gh release edit "$TAG" --draft=false --latest
