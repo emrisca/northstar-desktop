@@ -95,6 +95,51 @@
   let active = false;
   let activationToken = 0;
   let clickHandler = null;
+  const overlayLayers = new Map();
+  let parcelSource = null;
+
+  // The same reference overlays the 2D map offers, stacked above the basemap.
+  function syncOverlays() {
+    if (!viewer) return;
+    const wanted = typeof globeOverlays === 'function' ? globeOverlays() : [];
+    for (const [url, layer] of overlayLayers) {
+      if (!wanted.some(o => o.url === url)) { viewer.imageryLayers.remove(layer); overlayLayers.delete(url); }
+    }
+    for (const spec of wanted) {
+      let layer = overlayLayers.get(spec.url);
+      if (!layer) {
+        layer = viewer.imageryLayers.addImageryProvider(new window.Cesium.UrlTemplateImageryProvider({
+          url: spec.url,
+          maximumLevel: spec.maximumLevel,
+          tilingScheme: new window.Cesium.WebMercatorTilingScheme()
+        }));
+        overlayLayers.set(spec.url, layer);
+      }
+      layer.alpha = spec.alpha;
+      viewer.imageryLayers.raiseToTop(layer);
+    }
+    viewer.scene.requestRender();
+  }
+
+  // Parcel lines, draped on the ground. parcels.js hands over GeoJSON, or null to clear.
+  function showParcels(data) {
+    if (!viewer) return;
+    const Cesium = window.Cesium;
+    if (!parcelSource) {
+      parcelSource = new Cesium.CustomDataSource('parcels');
+      viewer.dataSources.add(parcelSource);
+    }
+    parcelSource.entities.removeAll();
+    const material = Cesium.Color.fromCssColorString('#ff9100');
+    for (const feature of data?.features || []) {
+      const g = feature.geometry;
+      const polygons = !g ? [] : g.type === 'Polygon' ? [g.coordinates] : g.type === 'MultiPolygon' ? g.coordinates : [];
+      for (const ring of polygons.flat()) {
+        parcelSource.entities.add({ polyline: { positions: Cesium.Cartesian3.fromDegreesArray(ring.flatMap(p => [p[0], p[1]])), width: 1.5, material, clampToGround: true } });
+      }
+    }
+    viewer.scene.requestRender();
+  }
   let pressPosition = null;
   let dragCandidate = null;
   let lastDataStamp = '';
@@ -335,6 +380,7 @@
     if (!force && target === lastBaseLayer) return;
     lastBaseLayer = target;
     viewer.imageryLayers.removeAll();
+    overlayLayers.clear();
     viewer.scene.globe.baseColor = window.Cesium.Color.fromCssColorString('#10151c');
     if (target === 'blank') {
       viewer.scene.globe.show = true;
@@ -342,6 +388,7 @@
       const provider = providerFor(target);
       if (provider) viewer.imageryLayers.addImageryProvider(provider);
     }
+    syncOverlays();
     viewer.scene.requestRender();
   }
 
@@ -695,6 +742,7 @@
     S.center = center;
     S.zoom = Math.round(cameraZoom() * 100) / 100;
     app()?.save?.();
+    window.northstarParcels?.refresh();
   }
 
   /** The waypoint dot, matching the 2D map's point size setting. */
@@ -1071,6 +1119,7 @@
       renderProject();
       setStatusReady();
       appApi?.draw?.();
+      window.northstarParcels?.refresh(true);
       if (!options.silent) message('3D globe · drag to orbit, scroll to zoom');
     } catch (error) {
       if (token !== activationToken) return;
@@ -1115,6 +1164,8 @@
   window.northstarCesium = {
     version: CESIUM_VERSION,
     isActive: () => active,
+    syncOverlays,
+    showParcels,
     activate,
     deactivate,
     refreshTerrain,

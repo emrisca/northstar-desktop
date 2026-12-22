@@ -85,7 +85,23 @@
     lastMessage = text;
   }
 
+  const globe = () => (window.northstarCesium && window.northstarCesium.isActive() ? window.northstarCesium : null);
+
+  // The area on screen. The globe has no Leaflet view, so take it from where the camera sits.
+  function viewport() {
+    const S = window.northstarApp && window.northstarApp.S;
+    if (globe() && S && S.center) {
+      const zoom = Number(S.zoom) || 15;
+      const lon = (360 / Math.pow(2, zoom)) * (window.innerWidth / 256) / 2;
+      const lat = lon * Math.cos(S.center.lat * Math.PI / 180) * (window.innerHeight / window.innerWidth);
+      return { zoom, centre: { lat: S.center.lat, lng: S.center.lon }, view: [S.center.lon - lon, S.center.lat - lat, S.center.lon + lon, S.center.lat + lat] };
+    }
+    const b = map.getBounds();
+    return { zoom: map.getZoom(), centre: map.getCenter(), view: [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()] };
+  }
+
   function clear() {
+    if (window.northstarCesium) window.northstarCesium.showParcels(null);
     if (render) {
       if (layer && layer.hasLayer(render)) layer.removeLayer(render);
       render = null;
@@ -137,6 +153,7 @@
       smoothFactor: 0.4
     });
     layer.addLayer(render);
+    if (globe()) globe().showParcels(data);
     currentBox = box;
     const count = (data.features || []).length;
     const more = data.properties && data.properties.exceededTransferLimit;
@@ -189,15 +206,12 @@
 
   function refresh(force) {
     if (!enabled || !map) return;
-    const zoom = map.getZoom();
+    const { zoom, centre, view } = viewport();
     if (zoom < ZOOM_MIN) {
       clear();
       status('Zoom in for parcel lines');
       return;
     }
-    const b = map.getBounds();
-    const view = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()];
-    const centre = map.getCenter();
     const src = selectedId === 'auto' ? sourceAt(centre.lat, centre.lng) : get(selectedId);
     if (!src) {
       clear();

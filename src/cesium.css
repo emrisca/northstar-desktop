@@ -12,9 +12,7 @@ body.globe-engine #vectorMap { display: none !important; }
 /* Transparent overlay: the globe underneath keeps every pointer event. */
 body.globe-engine #mapCanvas { position: absolute; inset: 0; z-index: 1; pointer-events: none !important; background: none; }
 body.globe-engine .map-wrap { background: #0d1117; }
-body.globe-engine .history-bar,
-body.globe-engine .overlay-control,
-body.globe-engine .parcel-toggle { display: none !important; }
+body.globe-engine .history-bar { display: none !important; }
 
 #cesiumMap .cesium-viewer,
 #cesiumMap .cesium-viewer-cesiumWidgetContainer,
