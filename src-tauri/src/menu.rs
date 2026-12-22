@@ -10,8 +10,14 @@
 //! Map shortcuts are deliberately left alone: no menu item uses an unmodified
 //! letter or a key the map tools already use.
 
+use std::collections::HashMap;
+
 use tauri::menu::{MenuBuilder, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder};
 use tauri::{AppHandle, Manager};
+
+fn translated<'a>(labels: &'a HashMap<String, String>, english: &'a str) -> &'a str {
+    labels.get(english).map_or(english, String::as_str)
+}
 
 fn item(
     app: &AppHandle,
@@ -38,36 +44,38 @@ fn dispatch(app: &AppHandle, action: &str) {
     ));
 }
 
-/// Build and attach the menu. `app.set_menu` installs it for the main window;
-/// the event handler forwards only our own ids and leaves predefined items to
-/// the operating system.
-pub fn install(app: &AppHandle) -> tauri::Result<()> {
-    let about = item(app, "app.about", "About Northstar", None)?;
-    let settings = item(app, "app.settings", "Settings…", Some("CmdOrCtrl+,"))?;
-    let open = item(app, "file.open", "Open Project…", Some("CmdOrCtrl+O"))?;
-    let recent = item(app, "file.recent", "Recent Projects…", None)?;
-    let new = item(app, "file.new", "New Project", Some("CmdOrCtrl+N"))?;
-    let save = item(app, "file.save", "Save", Some("CmdOrCtrl+S"))?;
+/// Build the menu with the interface's translations, keyed by the English text.
+/// A label that is missing stays English.
+fn build(app: &AppHandle, labels: &HashMap<String, String>) -> tauri::Result<()> {
+    let label = |english: &'static str| labels.get(english).map(String::as_str);
+    let tr = |english: &'static str| translated(labels, english);
+    
+    let about = item(app, "app.about", tr("About Northstar"), None)?;
+    let settings = item(app, "app.settings", tr("Settings…"), Some("CmdOrCtrl+,"))?;
+    let open = item(app, "file.open", tr("Open Project…"), Some("CmdOrCtrl+O"))?;
+    let recent = item(app, "file.recent", tr("Recent Projects…"), None)?;
+    let new = item(app, "file.new", tr("New Project"), Some("CmdOrCtrl+N"))?;
+    let save = item(app, "file.save", tr("Save"), Some("CmdOrCtrl+S"))?;
     let save_copy = item(
         app,
         "file.save-copy",
-        "Save a Copy…",
+        tr("Save a Copy…"),
         Some("CmdOrCtrl+Shift+S"),
     )?;
     let print = item(
         app,
         "file.print",
-        "Print Selected-Points Report…",
+        tr("Print Selected-Points Report…"),
         Some("CmdOrCtrl+P"),
     )?;
-    let close = PredefinedMenuItem::close_window(app, None)?;
+    let close = PredefinedMenuItem::close_window(app, label("Close Window"))?;
     // Not the predefined item: that ends the process before a pending save.
-    let quit = item(app, "app.quit", "Quit Northstar", Some("CmdOrCtrl+Q"))?;
-    let logs = item(app, "help.logs", "Open Log Folder", None)?;
-    let fullscreen = PredefinedMenuItem::fullscreen(app, None)?;
+    let quit = item(app, "app.quit", tr("Quit Northstar"), Some("CmdOrCtrl+Q"))?;
+    let logs = item(app, "help.logs", tr("Open Log Folder"), None)?;
+    let fullscreen = PredefinedMenuItem::fullscreen(app, label("Enter Full Screen"))?;
     let separator = PredefinedMenuItem::separator(app)?;
 
-    let mut file = SubmenuBuilder::new(app, "File")
+    let mut file = SubmenuBuilder::new(app, tr("File"))
         .item(&new)
         .item(&open)
         .item(&recent)
@@ -87,9 +95,9 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
     }
     let file = file.build()?;
 
-    let view = SubmenuBuilder::new(app, "View").item(&fullscreen).build()?;
+    let view = SubmenuBuilder::new(app, tr("View")).item(&fullscreen).build()?;
 
-    let mut help = SubmenuBuilder::new(app, "Help").item(&logs);
+    let mut help = SubmenuBuilder::new(app, tr("Help")).item(&logs);
     if !cfg!(target_os = "macos") {
         help = help.item(&separator).item(&about);
     }
@@ -98,10 +106,10 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
     let mut menu = MenuBuilder::new(app);
     #[cfg(target_os = "macos")]
     {
-        let services = PredefinedMenuItem::services(app, None)?;
-        let hide = PredefinedMenuItem::hide(app, None)?;
-        let hide_others = PredefinedMenuItem::hide_others(app, None)?;
-        let show_all = PredefinedMenuItem::show_all(app, None)?;
+        let services = PredefinedMenuItem::services(app, label("Services"))?;
+        let hide = PredefinedMenuItem::hide(app, label("Hide Northstar"))?;
+        let hide_others = PredefinedMenuItem::hide_others(app, label("Hide Others"))?;
+        let show_all = PredefinedMenuItem::show_all(app, label("Show All"))?;
         let separator = PredefinedMenuItem::separator(app)?;
         let application = SubmenuBuilder::new(app, "Northstar")
             .item(&about)
@@ -119,6 +127,20 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
     }
     let menu = menu.item(&file).item(&view).item(&help).build()?;
     app.set_menu(menu)?;
+    Ok(())
+}
+
+/// The interface calls this when its language changes.
+#[tauri::command]
+pub fn menu_labels(app: AppHandle, labels: HashMap<String, String>) -> Result<(), String> {
+    build(&app, &labels).map_err(|error| error.to_string())
+}
+
+/// Build and attach the menu. `app.set_menu` installs it for the main window;
+/// the event handler forwards only our own ids and leaves predefined items to
+/// the operating system.
+pub fn install(app: &AppHandle) -> tauri::Result<()> {
+    build(app, &HashMap::new())?;
 
     app.on_menu_event(|app, event| {
         let id = event.id().0.as_str();

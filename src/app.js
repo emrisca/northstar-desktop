@@ -384,9 +384,9 @@ window.northstarApp.printReport=printReport;
 const PLAN_FIELDS={title:'#planTitle',location:'#planLocation',surveyor:'#planSurveyor',license:'#planLicense',client:'#planClient',job:'#planJob',notes:'#planNotes',paper:'#planPaper',format:'#planFormat'};
 function openPlanSheet(){const saved=S.plan||{};for(const [key,id] of Object.entries(PLAN_FIELDS))if(saved[key]!==undefined)$(id).value=saved[key];$('#planDialog').showModal()}
 function planData(){const info={};for(const [key,id] of Object.entries(PLAN_FIELDS))info[key]=$(id).value.trim();const length=measureUnit('length'),points=S.points.filter(p=>Number.isFinite(p.lat)&&Number.isFinite(p.lon)),projection=points.length?landXmlProjection(points):null,C=window.northstarCRS;
-return{info,paper:info.paper,points,lines:S.lines,date:new Date().toLocaleDateString(),showAngles:$('#planAngles').checked,
+return{info,paper:info.paper,points,lines:S.lines,date:new Date().toLocaleDateString(window.northstarI18n.rtl?'ar-u-nu-latn':window.northstarI18n.language==='en'?undefined:window.northstarI18n.language),showAngles:$('#planAngles').checked,
 measures:(S.measures||[]).map(m=>({a:measurePoint(m.a),b:measurePoint(m.b)})).filter(m=>m.a&&m.b),
-measurements:(S.measurements||[]).map((m,i)=>({label:(m.kind==='length'?'Distance ':'Area ')+(i+1),value:measurementText(m)})),
+measurements:(S.measurements||[]).map((m,i)=>({label:window.northstarI18n.t(m.kind==='length'?'Distance':'Area')+' '+(i+1),value:measurementText(m)})),
 features:(S.features||[]).flatMap(f=>{const g=f.geometry;return g&&g.type==='Polygon'?g.coordinates:g&&g.type==='MultiPolygon'?g.coordinates.flat():[]}),
 lengthUnit:{factor:unitFactor(length),label:unitText(length)},areaUnit:measureUnit('area'),places:{distance:decimalPlaces('distanceDecimals'),area:decimalPlaces('areaDecimals'),bearing:0},
 ground:appSettings.groundMode?{factor:groundFactor(appSettings.groundHeight),height:groundHeightText()}:null,

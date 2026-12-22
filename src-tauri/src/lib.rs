@@ -786,6 +786,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            menu::menu_labels,
             project_list,
             project_open,
             project_open_path,

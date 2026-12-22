@@ -7,8 +7,31 @@
   const PAPER = { letter: [792, 612], tabloid: [1224, 792] };
   // Helvetica advance widths for ASCII 32-126, per 1000 units.
   const WIDTHS = '278 278 355 556 556 889 667 191 333 333 389 584 278 333 278 278 556 556 556 556 556 556 556 556 556 556 278 278 584 584 584 556 1015 667 667 722 722 667 611 778 722 278 500 667 556 833 722 778 667 778 722 667 611 722 667 944 667 667 611 278 278 278 469 556 333 556 556 500 556 556 278 556 556 222 222 500 222 833 556 556 556 556 333 500 278 556 500 722 500 500 500 334 260 334 584'.split(' ').map(Number);
-  const textWidth = (value, size, bold) => Array.from(String(value)).reduce((sum, ch) =>
-    sum + (WIDTHS[ch.charCodeAt(0) - 32] || 500), 0) * size / 1000 * (bold ? 1.06 : 1);
+  // Characters WinAnsi keeps above ASCII that Latin-1 does not have.
+  const WIN_ANSI = { '€': 128, '…': 133, 'Œ': 140, '‘': 145, '’': 146, '“': 147, '”': 148, '•': 149, '–': 150, '—': 151, 'œ': 156 };
+  const inHelvetica = ch => {
+    const code = ch.charCodeAt(0);
+    return (code >= 32 && code < 127) || (code >= 160 && code < 256) || ch in WIN_ANSI || /^[ -~]$/.test(ch.normalize('NFD').charAt(0));
+  };
+  const fontOf = (size, bold) => `${bold ? 'bold ' : ''}${size}px Helvetica, Arial, sans-serif`;
+  let ruler;
+  const textWidth = (value, size, bold) => {
+    const chars = Array.from(String(value));
+    // Other scripts have to be measured by the browser that will draw them.
+    if (typeof document !== 'undefined' && !chars.every(inHelvetica)) {
+      ruler = ruler || document.createElement('canvas').getContext('2d');
+      ruler.font = fontOf(size, bold);
+      return ruler.measureText(String(value)).width;
+    }
+    return chars.reduce((sum, ch) => sum + (WIDTHS[ch.normalize('NFD').charCodeAt(0) - 32] || 500), 0) * size / 1000 * (bold ? 1.06 : 1);
+  };
+  const t = (key, ...args) => {
+    if (window.northstarI18n) return window.northstarI18n.t(key, ...args);
+    let next = 0;
+    return key.replace(/\{\}/g, () => String(args[next++]));
+  };
+  // Chinese and Japanese break between any two characters; other text at spaces.
+  const WORDS = /(\s*)([\u3000-\u9fff\uff00-\uffef]|[^\s\u3000-\u9fff\uff00-\uffef]+)/g;
 
   const FEET_PER_INCH = [10, 20, 30, 40, 50, 60, 80, 100, 200, 300, 400, 500, 600, 1000, 2000, 4000, 5000, 10000, 20000, 50000, 100000, 500000];
   const METRIC_RATIO = [100, 200, 250, 500, 1000, 1250, 2000, 2500, 5000, 10000, 20000, 25000, 50000, 100000, 250000, 500000, 1000000, 5000000];
@@ -70,7 +93,7 @@
       const value = squareMetres * factor * factor;
       const main = AREA[data.areaUnit] || AREA.m2;
       const other = feet ? (data.areaUnit === 'ft2' ? AREA.ac : AREA.ft2) : (data.areaUnit === 'm2' ? AREA.ha : AREA.m2);
-      return [main, other].map(([size, label]) => number(value / size, places.area) + ' ' + label);
+      return [main, other].map(([size, label]) => number(value / size, places.area) + ' ' + t(label));
     };
 
     const byId = new Map(data.points.map((p, i) => [p.id, { ...p, no: i + 1 }]));
@@ -113,8 +136,8 @@
       const out = [];
       for (const paragraph of String(value).split('\n')) {
         let row = '';
-        for (const word of paragraph.split(/\s+/)) {
-          const next = row ? row + ' ' + word : word;
+        for (const [, space, word] of paragraph.matchAll(WORDS)) {
+          const next = row ? row + (space ? ' ' : '') + word : word;
           if (row && textWidth(next, size) > width) { out.push(row); row = word; } else row = next;
         }
         out.push(row);
@@ -291,15 +314,19 @@
     }
 
     // ----- title column -----
+    const rtl = !!(window.northstarI18n && window.northstarI18n.rtl);
     const left = W - margin - side;
     const inner = side - 16;
     const x = left + 8, mid = left + side / 2;
     line([{ x: left, y: margin }, { x: left, y: H - margin }], 1.2);
     let y = margin + 8;
     const rule = () => { line([{ x: left, y }, { x: W - margin, y }], 0.6); y += 4; };
-    const say = (value, size = 7, options = {}) => wrap(value, inner, size).forEach(row => { y += size + 2.5; text(options.align === 'center' ? mid : x, y, fit(row, inner, size, options.bold), size, options); });
+    // Arabic reads from the right, so the column and the tables mirror.
+    const across = value => rtl ? 2 * mid - value : value;
+    const write = (at, ty, value, size, options = {}) => text(across(at), ty, value, size, rtl && options.align !== 'center' ? { ...options, align: 'right' } : options);
+    const say = (value, size = 7, options = {}) => wrap(value, inner, size).forEach(row => { y += size + 2.5; write(options.align === 'center' ? mid : x, y, fit(row, inner, size, options.bold), size, options); });
     const small = big ? 8 : 6.5;
-    say(info.title || 'PLAN OF SURVEY', big ? 15 : 12, { bold: true, align: 'center' });
+    say(info.title || t('PLAN OF SURVEY'), big ? 15 : 12, { bold: true, align: 'center' });
     if (info.location) say(info.location, small + 1, { align: 'center' });
     y += 5; rule();
     // North arrow and bar scale.
@@ -310,7 +337,7 @@
     y = top + arrow + 12;
     const exact = scale.mpp >= needed;
     const unitName = data.lengthUnit.label === 'US ft' ? 'US ft' : 'ft';
-    say(!exact ? 'SCALE: AS SHOWN BY BAR' : inFeet ? 'SCALE: 1 inch = ' + number(scale.n, 0) + ' ' + unitName : 'SCALE: 1 : ' + number(scale.n, 0), small + 0.5, { bold: true, align: 'center' });
+    say(!exact ? t('SCALE: AS SHOWN BY BAR') : inFeet ? t('SCALE: 1 inch = {} {}', number(scale.n, 0), unitName) : t('SCALE: 1 : {}', number(scale.n, 0)), small + 0.5, { bold: true, align: 'center' });
     // The bar is measured on the ground in the sheet's own unit.
     const unit = inFeet ? (data.lengthUnit.label === 'US ft' ? 1200 / 3937 : 0.3048) : 1;
     const barRoom = (inner - 30) * mpp / unit * factor;
@@ -328,21 +355,24 @@
     text(bx + barWidth, y, number(bar, 0) + ' ' + (inFeet ? unitName : 'm'), small, { align: 'center' });
     y += 4; rule();
 
-    say('LEGEND', small + 0.5, { bold: true });
-    const legend = [['Parcel boundary', () => line([{ x, y: y - 2 }, { x: x + 22, y: y - 2 }], 2)],
-      ['Line', () => line([{ x, y: y - 2 }, { x: x + 22, y: y - 2 }], 1)],
-      ['Measurement', () => line([{ x, y: y - 2 }, { x: x + 22, y: y - 2 }], 0.6, { dash: [4, 3] })],
-      ['Computed point (not a found monument)', () => { dot(x + 11, y - 2.5, 2.6, false); dot(x + 11, y - 2.5, 0.7, true); }]];
-    for (const [label, mark] of legend) { y += small + 4; mark(); text(x + 28, y, label, small); }
+    say(t('LEGEND'), small + 0.5, { bold: true });
+    const sample = (width, options) => line([{ x: across(x), y: y - 2 }, { x: across(x + 22), y: y - 2 }], width, options);
+    const legend = [[t('Parcel boundary'), () => sample(2)],
+      [t('Line'), () => sample(1)],
+      [t('Measurement'), () => sample(0.6, { dash: [4, 3] })],
+      [t('Computed point (not a found monument)'), () => { dot(across(x + 11), y - 2.5, 2.6, false); dot(across(x + 11), y - 2.5, 0.7, true); }]];
+    for (const [label, mark] of legend) {
+      wrap(label, inner - 28, small).forEach((row, i) => { y += i ? small + 2 : small + 4; if (!i) mark(); write(x + 28, y, row, small); });
+    }
     y += 6; rule();
 
-    say('NOTES', small + 0.5, { bold: true });
+    say(t('NOTES'), small + 0.5, { bold: true });
     const notes = [
-      'Bearings are geodetic (true north), computed from WGS 84 coordinates; not field observed.',
+      t('Bearings are geodetic (true north), computed from WGS 84 coordinates; not field observed.'),
       data.ground
-        ? 'Distances and areas are GROUND values. Height ' + data.ground.height + ', combined factor ' + data.ground.factor.toFixed(6) + '.'
-        : 'Distances and areas are geodetic, on the WGS 84 ellipsoid.',
-      'Print at 100% (actual size) to keep the written scale.',
+        ? t('Distances and areas are GROUND values. Height {}, combined factor {}.', data.ground.height, data.ground.factor.toFixed(6))
+        : t('Distances and areas are geodetic, on the WGS 84 ellipsoid.'),
+      t('Print at 100% (actual size) to keep the written scale.'),
       info.notes
     ].filter(Boolean);
     const signatureTop = H - margin - (big ? 148 : 122);
@@ -350,30 +380,32 @@
     for (const note of notes) {
       for (const row of wrap(n + '. ' + note, inner, small)) {
         if (y + small + 2.5 > signatureTop - 2) break;
-        y += small + 2.5; text(x, y, row, small);
+        y += small + 2.5; write(x, y, row, small);
       }
       n++; y += 2;
     }
 
     y = signatureTop; rule();
-    say('SURVEYOR', small + 0.5, { bold: true });
+    say(t('SURVEYOR'), small + 0.5, { bold: true });
     const field = (label, value) => {
       y += small + (big ? 9 : 6);
-      text(x, y, label, small);
+      write(x, y, label, small);
       const start = x + textWidth(label, small) + 4;
-      line([{ x: start, y: y + 2 }, { x: left + side - 8, y: y + 2 }], 0.4);
-      if (value) text(start + 2, y, fit(value, left + side - 10 - start, small), small);
+      line([{ x: across(start), y: y + 2 }, { x: across(left + side - 8), y: y + 2 }], 0.4);
+      if (value) write(start + 2, y, fit(value, left + side - 10 - start, small), small);
     };
-    field('Name / firm', info.surveyor);
-    field('License no.', info.license);
-    field('Signature', '');
-    field('Date signed', '');
+    field(t('Name / firm'), info.surveyor);
+    field(t('License no.'), info.license);
+    field(t('Signature'), '');
+    field(t('Date signed'), '');
     y += 5;
-    say('Not a legal survey unless signed and sealed by a licensed surveyor.', small - 0.5, { gray: 0.25 });
+    say(t('Not a legal survey unless signed and sealed by a licensed surveyor.'), small - 0.5, { gray: 0.25 });
 
     // ----- schedules -----
     let sy = 0;
-    const startSchedule = () => { newPage(); sy = margin + 22; text(margin + 10, sy, (info.title || 'PLAN OF SURVEY') + ' - SCHEDULES', 12, { bold: true }); sy += 12; };
+    const flip = value => rtl ? W - value : value;
+    const side_ = rtl ? { align: 'right' } : {};
+    const startSchedule = () => { newPage(); sy = margin + 22; text(flip(margin + 10), sy, (info.title || t('PLAN OF SURVEY')) + ' - ' + t('SCHEDULES'), 12, { bold: true, ...side_ }); sy += 12; };
     const table = (title, heads, widths, rows) => {
       if (!rows.length) return;
       const usable = W - 2 * margin - 20;
@@ -381,36 +413,37 @@
       const cols = widths.map(w => w / total * usable);
       const row = (cells, bold) => {
         let cx = margin + 10;
-        cells.forEach((cell, i) => { text(cx, sy, fit(cell, cols[i] - 6, 8, bold), 8, { bold }); cx += cols[i]; });
+        cells.forEach((cell, i) => { text(flip(cx), sy, fit(cell, cols[i] - 6, 8, bold), 8, { bold, ...side_ }); cx += cols[i]; });
         line([{ x: margin + 10, y: sy + 4 }, { x: margin + 10 + usable, y: sy + 4 }], bold ? 0.9 : 0.25);
         sy += 13;
       };
-      const header = suffix => { sy += 16; text(margin + 10, sy, title + suffix, 9.5, { bold: true }); sy += 14; row(heads, true); };
+      const header = suffix => { sy += 16; text(flip(margin + 10), sy, title + suffix, 9.5, { bold: true, ...side_ }); sy += 14; row(heads, true); };
       if (!ops || pages.length === 1 || sy + 60 > H - margin) startSchedule();
       header('');
       for (const cells of rows) {
-        if (sy > H - margin - 14) { startSchedule(); header(' (continued)'); }
+        if (sy > H - margin - 14) { startSchedule(); header(' ' + t('(continued)')); }
         row(cells, false);
       }
     };
-    table('PARCEL AREAS', ['Parcel', 'Area', 'Area', 'Perimeter'], [3, 2, 2, 2], parcels.map(p => [p.name, p.area[0], p.area[1], p.perimeter]));
-    table('ANGLE TABLE', ['Tag', 'At point', 'Parcel', 'Interior angle'], [1, 1, 3, 2], angleRows);
-    table('LINE TABLE', ['Line', 'From', 'To', 'Bearing', 'Distance'], [1, 1, 1, 3, 2], courses.map(c => [c.tag, c.from, c.to, c.bearing, c.distance]));
+    const heads = (...keys) => keys.map(key => t(key));
+    table(t('PARCEL AREAS'), heads('Parcel', 'Area', 'Area', 'Perimeter'), [3, 2, 2, 2], parcels.map(p => [p.name, p.area[0], p.area[1], p.perimeter]));
+    table(t('ANGLE TABLE'), heads('Tag', 'At point', 'Parcel', 'Interior angle'), [1, 1, 3, 2], angleRows);
+    table(t('LINE TABLE'), heads('Line', 'From', 'To', 'Bearing', 'Distance'), [1, 1, 1, 3, 2], courses.map(c => [c.tag, c.from, c.to, c.bearing, c.distance]));
     const grid = data.grid;
-    table('POINT TABLE' + (grid ? ' - grid: ' + grid.label + ' (' + grid.unit + '); grid values are not ground-scaled' : ''),
-      ['No.', 'Name', 'Latitude', 'Longitude', 'Northing', 'Easting'], [1, 3, 2, 2, 2, 2],
+    table(t('POINT TABLE') + (grid ? ' ' + t('- grid: {} ({}); grid values are not ground-scaled', grid.label, grid.unit) : ''),
+      heads('No.', 'Name', 'Latitude', 'Longitude', 'Northing', 'Easting'), [1, 3, 2, 2, 2, 2],
       [...byId.values()].map(p => {
         const q = grid && grid.point(p);
         return [p.no, p.name, p.lat.toFixed(7), p.lon.toFixed(7), q ? q.northing.toFixed(3) : '-', q ? q.easting.toFixed(3) : '-'];
       }));
-    table('SAVED MEASUREMENTS', ['Measurement', 'Value'], [3, 4], (data.measurements || []).map(m => [m.label, m.value]));
+    table(t('SAVED MEASUREMENTS'), heads('Measurement', 'Value'), [3, 4], (data.measurements || []).map(m => [m.label, m.value]));
 
     // Footer identification on every sheet.
-    const stamp = [info.client && 'Client: ' + info.client, info.job && 'Job no. ' + info.job, data.date].filter(Boolean).join('   ');
+    const stamp = [info.client && t('Client: {}', info.client), info.job && t('Job no. {}', info.job), data.date].filter(Boolean).join('   ');
     pages.forEach((page, i) => {
       ops = page;
-      text(margin, H - 8, stamp, 7);
-      text(W - margin, H - 8, 'Sheet ' + (i + 1) + ' of ' + pages.length, 7, { align: 'right', bold: true });
+      text(flip(margin), H - 8, stamp, 7, side_);
+      text(flip(W - margin), H - 8, t('Sheet {} of {}', i + 1, pages.length), 7, { align: rtl ? 'left' : 'right', bold: true });
     });
     return { width: W, height: H, pages, courses, parcels, angles: angleRows, scale: scale.n };
   }
@@ -419,6 +452,10 @@
 
   function toPDF(plan) {
     const { width, height, pages } = plan;
+    // Helvetica cannot write Chinese, Hindi or Arabic. Those sheets go in as
+    // pictures drawn by the browser, which shapes and orders the text itself.
+    const picture = typeof document !== 'undefined'
+      && pages.some(ops => ops.some(op => op.t === 'text' && !Array.from(op.value).every(inHelvetica)));
     const n = value => +value.toFixed(2);
     // WinAnsi shares Latin-1 above 160; escape so the file stays ASCII.
     const escape = value => Array.from(value).map(ch => {
@@ -426,6 +463,7 @@
       if (ch === '\\' || ch === '(' || ch === ')') return '\\' + ch;
       if (code >= 32 && code < 127) return ch;
       if (code >= 160 && code < 256) return '\\' + code.toString(8);
+      if (ch in WIN_ANSI) return '\\' + WIN_ANSI[ch].toString(8);
       const plain = ch.normalize('NFD').charAt(0);
       return /^[ -~]$/.test(plain) ? plain : '?';
     }).join('');
@@ -443,14 +481,24 @@
       return `${op.width} w [${(op.dash || []).join(' ')}] 0 d 0 G 0 g 1 j ${path} ${op.fill ? 'b' : op.close ? 's' : 'S'}`;
     }).join('\n');
     const objects = [];
+    const each = picture ? 3 : 2;
     objects[1] = '<< /Type /Catalog /Pages 2 0 R >>';
-    objects[2] = `<< /Type /Pages /Kids [${pages.map((_, i) => 5 + i * 2 + ' 0 R').join(' ')}] /Count ${pages.length} >>`;
+    objects[2] = `<< /Type /Pages /Kids [${pages.map((_, i) => 5 + i * each + ' 0 R').join(' ')}] /Count ${pages.length} >>`;
     objects[3] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>';
     objects[4] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>';
     pages.forEach((ops, i) => {
-      const stream = content(ops);
-      objects[5 + i * 2] = `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${width} ${height}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${6 + i * 2} 0 R >>`;
-      objects[6 + i * 2] = `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`;
+      const id = 5 + i * each;
+      let stream, resources = '/Font << /F1 3 0 R /F2 4 0 R >>';
+      if (picture) {
+        const canvas = drawSheets(plan, [ops], 200);
+        const url = canvas.toDataURL('image/jpeg', 0.92);
+        const hex = Array.from(atob(url.slice(url.indexOf(',') + 1)), ch => ch.charCodeAt(0).toString(16).padStart(2, '0')).join('') + '>';
+        objects[id + 2] = `<< /Type /XObject /Subtype /Image /Width ${canvas.width} /Height ${canvas.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter [/ASCIIHexDecode /DCTDecode] /Length ${hex.length} >>\nstream\n${hex}\nendstream`;
+        stream = `q ${width} 0 0 ${height} 0 0 cm /Sheet Do Q`;
+        resources = `/XObject << /Sheet ${id + 2} 0 R >>`;
+      } else stream = content(ops);
+      objects[id] = `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${width} ${height}] /Resources << ${resources} >> /Contents ${id + 1} 0 R >>`;
+      objects[id + 1] = `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`;
     });
     let out = '%PDF-1.4\n';
     const offsets = [];
@@ -462,16 +510,17 @@
   }
 
   // All sheets stacked into one image at the requested resolution.
-  function toCanvas(plan, dpi = 200) {
+  const toCanvas = (plan, dpi = 200) => drawSheets(plan, plan.pages, dpi);
+  function drawSheets(plan, pages, dpi) {
     const k = dpi / 72;
     const canvas = document.createElement('canvas');
     canvas.width = Math.round(plan.width * k);
-    canvas.height = Math.round(plan.height * k * plan.pages.length);
+    canvas.height = Math.round(plan.height * k * pages.length);
     const c = canvas.getContext('2d');
     c.fillStyle = '#fff';
     c.fillRect(0, 0, canvas.width, canvas.height);
     const ink = gray => { const v = Math.round((gray || 0) * 255); return `rgb(${v},${v},${v})`; };
-    plan.pages.forEach((ops, page) => {
+    pages.forEach((ops, page) => {
       c.setTransform(k, 0, 0, k, 0, page * plan.height * k);
       for (const op of ops) {
         c.save();
@@ -479,7 +528,8 @@
         if (op.t === 'text') {
           c.translate(op.x, op.y);
           c.rotate((op.angle || 0) * Math.PI / 180);
-          c.font = `${op.bold ? 'bold ' : ''}${op.size}px Helvetica, Arial, sans-serif`;
+          c.font = fontOf(op.size, op.bold);
+          c.direction = /[\u0590-\u08ff]/.test(op.value) ? 'rtl' : 'ltr';
           c.fillStyle = ink(op.gray);
           c.textAlign = op.align || 'left';
           c.fillText(op.value, 0, 0);

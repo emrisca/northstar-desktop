@@ -1,0 +1,11 @@
+/* Right-to-left text. The layout itself stays left to right: the map, the dock
+   resizers and the calculator all measure from the left. */
+html[data-rtl="true"] :is(dialog, .settings-section, .empty-properties, .inspector-content, .calc-drawer, .msp-body, .pp-body, .convert-body) { direction: rtl; }
+html[data-rtl="true"] :is(p, li, h2, h3, h4, small, label, button, .tree-name, .menu-item) { unicode-bidi: plaintext; }
+html[data-rtl="true"] :is(input, textarea, code, kbd, .calc-display, .calc-keys, .coord-pair b) { direction: ltr; }
+
+/* Longer translations wrap rather than push the layout around. */
+html:not([lang="en"]) :is(.settings-label, .settings-check, .dialog-copy, .settings-hint, .tool span:not(.material-symbols)) { overflow-wrap: anywhere; }
+html:not([lang="en"]) :is(.primary-button, .secondary-button, .settings-option) { height: auto; min-height: 38px; white-space: normal; }
+html:not([lang="en"]) .settings-option { min-height: 30px; }
+html:not([lang="en"]) .dialog-actions { flex-wrap: wrap; }

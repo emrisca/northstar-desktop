@@ -515,7 +515,8 @@
           backup.points + (backup.points === 1 ? ' waypoint' : ' waypoints');
         var button = textButton('project-history', 'Restore', function () {
           // Two clicks, since the webview has no dependable confirm().
-          if (button.textContent === 'Restore') {
+          if (!button.dataset.armed) {
+            button.dataset.armed = '1';
             button.textContent = 'Confirm restore';
             return;
           }
@@ -568,6 +569,7 @@
       var body = document.createElement('span');
       body.className = 'project-row-body';
       var name = document.createElement('b');
+      name.setAttribute('translate', 'no');
       name.textContent = entry.name;
       var detail = document.createElement('small');
       detail.textContent = when(entry) + ' · ' + (entry.bytes / 1024).toFixed(1) + ' KB';
