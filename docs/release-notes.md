@@ -15,6 +15,7 @@
 - Smoother zoom, no blank "map data not available" tiles, an INEGI topographic
   map for Mexico, a clearer section grid, a tabbed Settings window and new
   precision settings.
+- Linux packages are no longer published; 0.1.18 is the last Linux release.
 
 ## 0.1.18 — the save dialog stops freezing the window
 

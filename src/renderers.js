@@ -25,18 +25,27 @@
     return 'vector';
   }
 
+  /* MapLibre throws without WebGL (no graphics acceleration), so ask first. */
+  var webgl = (function () {
+    try {
+      var canvas = document.createElement('canvas');
+      return !!(canvas.getContext('webgl2') || canvas.getContext('webgl'));
+    } catch (e) { return false; }
+  })();
+
   function rasterEngine() {
     return window.L && window.L.tileLayer ? 'leaflet' : 'maplibre';
   }
 
   window.northstarRenderers = {
     kind: kind,
+    webgl: webgl,
     rasterEngine: rasterEngine,
     /* The 2D engine for a layer: a raster basemap goes to Leaflet's tiles when
        Leaflet is there, a vector style to MapLibre. A raster basemap the tile
        layer cannot express (nothing today) still has the MapLibre path. */
     pick: function (layer) {
-      if (kind(layer) === 'raster') return rasterEngine();
+      if (kind(layer) === 'raster' || !this.webgl) return rasterEngine();
       return window.L && window.L.maplibreGL ? 'maplibre' : 'leaflet';
     },
     label: function (engine) {

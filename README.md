@@ -27,8 +27,8 @@ Batch 7, release hardening. What works:
 - Raster, terrain and overlay map tiles are cached on disk by the shell, so a
   basemap that has been viewed keeps drawing without a connection.
 - `npm test` runs the browser suites, the DXF suite and the Rust suite.
-- Linux `.deb` and AppImage packages are built by the release workflow, with a
-  Linux RTKLIB bundle built on the runner.
+- Releases ship macOS and Windows installers. Linux can still be built from
+  source (see below).
 
 macOS and Windows builds are unsigned: notarisation and Authenticode both need
 paid certificates, which are out of scope for a personal build, so macOS shows the
@@ -136,7 +136,7 @@ npm run build
 
 The same two values are the GitHub Actions secrets `TAURI_SIGNING_PRIVATE_KEY`
 and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` for the release workflow. Pushing a tag
-such as `v0.1.17` builds macOS, Windows and Linux on hosted runners, publishes
+such as `v0.1.17` builds macOS and Windows on hosted runners, publishes
 the installers, and writes `latest.json` beside them. The source repository is
 public, so the app reads that file without a token.
 
@@ -232,9 +232,9 @@ The engine lookup reads the bundle first, then a copy the installer placed in th
 data folder, then `PATH`, then the folders the web build searched, so an existing
 install keeps working. The macOS and Windows bundles are committed; the Windows
 folder carries the two console tools and the licence, not RTKLIB's GUI programs.
-The Linux bundle is built by `scripts/bundle-rtklib-linux.sh` on the Linux release
-runner from the same pinned archive, with the same SHA-256 check, because its
-binaries depend on that runner's glibc and WebKit stack.
+The Linux bundle is built by `scripts/bundle-rtklib-linux.sh` on the machine
+building it, from the same pinned archive, with the same SHA-256 check, because its
+binaries depend on that machine's glibc and WebKit stack.
 
 Refreshing the bundle is one command. Run it on the platform whose binaries are
 wanted:

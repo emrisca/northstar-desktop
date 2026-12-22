@@ -10,9 +10,7 @@ const base = `https://github.com/${process.env.GH_REPO || 'emrisca/northstar-des
 const assets = [
   [/_aarch64\.app\.tar\.gz$/, ['darwin-aarch64', 'darwin-aarch64-app']],
   [/-setup\.exe$/, ['windows-x86_64', 'windows-x86_64-nsis']],
-  [/\.msi$/, ['windows-x86_64-msi']],
-  [/\.AppImage$/, ['linux-x86_64', 'linux-x86_64-appimage']],
-  [/\.deb$/, ['linux-x86_64-deb']]
+  [/\.msi$/, ['windows-x86_64-msi']]
 ];
 
 const signatures = readdirSync(folder).filter(name => name.endsWith('.sig'));
@@ -30,5 +28,5 @@ for (const [pattern, keys] of assets) {
   for (const key of keys) platforms[key] = entry;
 }
 
-const notes = 'Download the installer below. Existing installs will offer this version from the app.\n\nmacOS: double-click a .northstar project, or use File > Open Project for a .northstar.json written by an older build. Windows/Linux: the package metadata declares both suffixes.';
+const notes = 'Download the installer below. Existing installs will offer this version from the app.\n\nmacOS: double-click a .northstar project, or use File > Open Project for a .northstar.json written by an older build. Windows: the package metadata declares both suffixes.';
 console.log(JSON.stringify({ version, notes, pub_date: new Date().toISOString(), platforms }, null, 2));
