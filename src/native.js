@@ -52,7 +52,25 @@
 
   /* ------------------------------------------------------------- the seed */
 
-  if (boot) {
+  // The shell injects the same startup payload into every reload. After the
+  // first load the browser copy is the current one, so the payload must not
+  // replace it, and `resume` says what the reload was for.
+  var BOOTED = 'northstar-booted';
+  var RESUME = 'northstar-resume';
+  var reloaded = sessionStorage.getItem(BOOTED) === '1';
+  var resume = parse(sessionStorage.getItem(RESUME) || '') || {};
+  sessionStorage.removeItem(RESUME);
+  sessionStorage.setItem(BOOTED, '1');
+
+  if (boot && reloaded) {
+    store.projects = boot.projects || [];
+    store.folder = boot.dataFolder || '';
+    store.id = resume.id || null;
+    store.path = resume.path || null;
+    store.name = resume.name || null;
+  }
+
+  if (boot && !reloaded) {
     var keys = (boot.settings && boot.settings.keys) || {};
     Object.keys(keys).forEach(function (key) {
       try {
@@ -85,13 +103,12 @@
       }
     }
 
-    var last = (boot.settings && boot.settings.lastProject) || null;
-    if (boot.project && last) {
+    if (boot.project) {
       var match = (boot.projects || []).filter(function (entry) {
-        return entry.id === last;
+        return entry.path === boot.projectPath;
       })[0];
-      store.id = last;
-      store.path = boot.projectPath || (match && match.path) || null;
+      store.id = (match && match.id) || null;
+      store.path = boot.projectPath || null;
       store.name = (match && match.name) || boot.project.workspaceName || null;
     }
   }
@@ -233,75 +250,119 @@
     });
   }
 
-  /** Hand a project document to the interface's own importer, so opening a
-   *  file runs the same code an imported file always did. */
-  function apply(text, name) {
-    var input = document.getElementById('importProjectInput');
-    if (!input) return false;
-    try {
-      var file = new File([text], name || 'project.northstar.json', {
-        type: 'application/json'
+  /** Write any edit still waiting on its timer. */
+  function flush() {
+    var pending = projectTimer ? saveNow() : Promise.resolve();
+    return pending.then(flushSettings);
+  }
+
+  /** Reload on another project. Startup is the one loader that keeps every
+   *  field, and a reload also empties the last project's undo history. */
+  function reloadWith(project, next) {
+    ready = false;
+    clearTimeout(projectTimer);
+    projectTimer = 0;
+    if (project) localStorage.setItem(PROJECT_KEY, JSON.stringify(project));
+    else localStorage.removeItem(PROJECT_KEY);
+    sessionStorage.setItem(RESUME, JSON.stringify(next || {}));
+    location.reload();
+  }
+
+  function projectFrom(document_) {
+    var project = document_ && document_.format === 'NorthStar Project' ? document_.project : document_;
+    if (!project || !Array.isArray(project.points)) throw new Error('no waypoints');
+    project.points = project.points
+      .filter(Boolean)
+      .map(function (point) {
+        return Object.assign({}, point, {
+          id: String(point.id),
+          name: String(point.name || 'Point'),
+          lat: Number(point.lat),
+          lon: Number(point.lon)
+        });
+      })
+      .filter(function (point) {
+        return Math.abs(point.lat) <= 90 && Math.abs(point.lon) <= 180;
       });
-      var transfer = new DataTransfer();
-      transfer.items.add(file);
-      input.files = transfer.files;
-      input.dispatchEvent(new Event('change', { bubbles: true }));
-      return true;
-    } catch (error) {
-      window.northstarApp && window.northstarApp.message('This project could not be opened: ' + error);
-      return false;
-    }
+    return project;
+  }
+
+  function show(opened, next) {
+    reloadWith(projectFrom(parse(opened.text)), Object.assign({ path: opened.path }, next));
   }
 
   function openById(id) {
-    return invoke('project_open', { id: id }).then(function (opened) {
-      if (!apply(opened.text)) return null;
-      store.path = opened.path;
-      store.id = id;
-      var known = store.projects.filter(function (entry) {
-        return entry.id === id;
-      })[0];
-      store.name = known ? known.name : null;
-      flushSettings();
-      setStatus('Saved');
-      closeProjects();
-      return opened;
-    }).catch(function (error) {
-      window.northstarApp && window.northstarApp.message('That project did not open: ' + error);
-      return null;
-    });
+    return flush()
+      .then(function () {
+        return invoke('project_open', { id: id });
+      })
+      .then(function (opened) {
+        var known = store.projects.filter(function (entry) {
+          return entry.id === id;
+        })[0];
+        show(opened, { id: id, name: known && known.name });
+        return opened;
+      })
+      .catch(function (error) {
+        window.northstarApp && window.northstarApp.message('That project did not open: ' + error);
+        return null;
+      });
   }
 
   /** Called by the shell when a project is dropped on the window or when a
    *  second launch names one. The shell evaluates this with the path. */
   window.northstarOpenPath = function (path) {
     if (!path) return;
-    invoke('project_open_path', { path: path }).then(function (opened) {
-      if (!apply(opened.text)) return;
-      store.path = opened.path;
-      store.id = null;
-      refreshProjects();
-      setStatus('Saved');
-      window.northstarApp && window.northstarApp.message('Opened ' + opened.path);
-    }).catch(function (error) {
-      window.northstarApp && window.northstarApp.message('That file is not a Northstar project: ' + error);
-    });
+    flush()
+      .then(function () {
+        return invoke('project_open_path', { path: path });
+      })
+      .then(function (opened) {
+        show(opened, { message: 'Opened ' + opened.path });
+      })
+      .catch(function (error) {
+        window.northstarApp && window.northstarApp.message('That file is not a Northstar project: ' + error);
+      });
   };
 
   function chooseProject() {
-    return invoke('project_pick').then(function (opened) {
-      if (!opened) return null;
-      if (!apply(opened.text)) return null;
-      store.path = opened.path;
-      store.id = null;
-      refreshProjects();
-      setStatus('Saved');
-      return opened;
-    }).catch(function (error) {
-      window.northstarApp && window.northstarApp.message('That project did not open: ' + error);
-      return null;
-    });
+    return flush()
+      .then(function () {
+        return invoke('project_pick');
+      })
+      .then(function (opened) {
+        if (!opened) return null;
+        show(opened);
+        return opened;
+      })
+      .catch(function (error) {
+        window.northstarApp && window.northstarApp.message('That project did not open: ' + error);
+        return null;
+      });
   }
+
+  /** Bring a document into a file of its own, leaving the open one as it was. */
+  function importDocument(document_) {
+    var project = projectFrom(document_);
+    return flush()
+      .then(function () {
+        return invoke('project_forget');
+      })
+      .then(function () {
+        store.id = null;
+        return flushSettings();
+      })
+      .then(function () {
+        reloadWith(project, { save: true, message: 'Project imported' });
+      });
+  }
+  window.northstarDesktop.importDocument = importDocument;
+
+  window.northstarClose = function () {
+    return flush().finally(function () {
+      return invoke('app_quit');
+    });
+  };
 
   function saveNow() {
     if (projectTimer) {
@@ -336,16 +397,17 @@
   }
 
   function newProject() {
-    return invoke('project_forget').then(function () {
-      store.id = null;
-      store.path = null;
-      return flushSettings();
-    }).then(function () {
-      try {
-        localStorage.removeItem(PROJECT_KEY);
-      } catch (error) {}
-      location.reload();
-    });
+    return flush()
+      .then(function () {
+        return invoke('project_forget');
+      })
+      .then(function () {
+        store.id = null;
+        return flushSettings();
+      })
+      .then(function () {
+        reloadWith(null);
+      });
   }
 
   /* ------------------------------------------------------------- the dialog */
@@ -587,6 +649,14 @@
 
     document.getElementById('workspaceSaveLabel') && setStatus(store.path ? 'Saved' : 'Not saved yet');
 
+    if (resume.message) {
+      setTimeout(function () {
+        window.northstarApp && window.northstarApp.message(resume.message);
+      }, 50);
+    }
+    if (resume.save) saveNow();
+    if (reloaded) return;
+
     // A file association launch passes the project through the boot payload.
     // The window is already showing the last project, so this opens the named
     // file once the interface's importer has finished binding.
@@ -791,7 +861,7 @@
    * polls `state` for progress instead of listening to a plugin event. */
   window.northstarUpdate = {
     releases: function () { return invoke('update_releases'); },
-    installRelease: function (tag) { return invoke('update_install_release', { tag: tag }); },
+    installRelease: function (tag) { return flush().then(function () { return invoke('update_install_release', { tag: tag }); }); },
     state: function () {
       return invoke('update_state');
     },
@@ -799,7 +869,7 @@
       return invoke('update_check');
     },
     install: function () {
-      return invoke('update_install');
+      return flush().then(function () { return invoke('update_install'); });
     }
   };
 

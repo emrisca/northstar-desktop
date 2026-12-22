@@ -102,15 +102,13 @@ fn bundle_path(app: &tauri::AppHandle) -> Option<PathBuf> {
 /// last had open, and the recent list for the chooser.
 fn boot_payload(store: &Store, open_path: Option<&Path>) -> Value {
     let settings = store.settings();
-    let last = settings
-        .get("lastProject")
-        .and_then(Value::as_str)
-        .map(str::to_string);
+    let last = store.last_open().unwrap_or_else(|| {
+        let id = settings.get("lastProject").and_then(Value::as_str)?;
+        store.project_path(id).ok()
+    });
     let (project, path) = last
-        .as_deref()
-        .map(|id| store.read(id))
-        .and_then(|read| read.ok())
-        .map(|(path, text)| {
+        .and_then(|path| Some((store.read_any(&path).ok()?, path)))
+        .map(|(text, path)| {
             let document = store::parse_document(&text).unwrap_or_else(|_| json!({}));
             (document, path.display().to_string())
         })
@@ -201,6 +199,36 @@ fn emit_open(window: &tauri::WebviewWindow, path: &Path) {
     ));
 }
 
+impl Files {
+    fn set_open(&self, path: Option<PathBuf>) {
+        // Best effort: failing to note the path must not fail a save or an open.
+        let _ = self.store.remember_open(path.as_deref());
+        self.open.lock().unwrap().path = path;
+    }
+}
+
+/// Ask the interface to write any pending edit and then call `app_quit`. The
+/// timer closes a window whose interface no longer answers.
+pub(crate) fn request_close(app: &tauri::AppHandle) {
+    let Some(window) = app.get_webview_window("main") else {
+        app.exit(0);
+        return;
+    };
+    let _ = window.eval(
+        "window.northstarClose ? window.northstarClose() : window.__TAURI_INTERNALS__.invoke('app_quit')",
+    );
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(5));
+        app.exit(0);
+    });
+}
+
+#[tauri::command]
+fn app_quit(app: tauri::AppHandle) {
+    app.exit(0);
+}
+
 #[tauri::command]
 fn project_list(app: tauri::State<Files>) -> Vec<Entry> {
     app.store.list()
@@ -209,9 +237,7 @@ fn project_list(app: tauri::State<Files>) -> Vec<Entry> {
 #[tauri::command]
 fn project_open(app: tauri::State<Files>, id: String) -> Result<Opened, String> {
     let (path, text) = app.store.read(&id).map_err(|error| error.to_string())?;
-    *app.open.lock().unwrap() = Open {
-        path: Some(path.clone()),
-    };
+    app.set_open(Some(path.clone()));
     Ok(Opened {
         path: path.display().to_string(),
         text,
@@ -229,9 +255,7 @@ fn project_open_path(
         .store
         .read_any(&path)
         .map_err(|error| format!("{}: {error}", path.display()))?;
-    *app.open.lock().unwrap() = Open {
-        path: Some(path.clone()),
-    };
+    app.set_open(Some(path.clone()));
     logging::note(&handle, "project", &format!("opened {}", path.display()));
     Ok(Opened {
         path: path.display().to_string(),
@@ -288,9 +312,7 @@ fn project_save(app: tauri::State<Files>, document: Value) -> Result<Saved, Stri
         .store
         .save(current.as_deref(), &document)
         .map_err(|error| error.to_string())?;
-    *app.open.lock().unwrap() = Open {
-        path: Some(PathBuf::from(&entry.path)),
-    };
+    app.set_open(Some(PathBuf::from(&entry.path)));
     Ok(Saved { entry })
 }
 
@@ -327,9 +349,7 @@ async fn project_save_as(
         .store
         .save_as(&path, &document)
         .map_err(|error| error.to_string())?;
-    *app.open.lock().unwrap() = Open {
-        path: Some(PathBuf::from(&entry.path)),
-    };
+    app.set_open(Some(PathBuf::from(&entry.path)));
     Ok(Some(Saved { entry }))
 }
 
@@ -340,9 +360,9 @@ fn project_delete(app: tauri::State<Files>, id: String) -> Result<Vec<Entry>, St
         .project_path(&id)
         .map_err(|error| error.to_string())?;
     app.store.delete(&id).map_err(|error| error.to_string())?;
-    let mut open = app.open.lock().unwrap();
-    if open.path.as_deref() == Some(deleted.as_path()) {
-        open.path = None;
+    let was_open = app.open.lock().unwrap().path.as_deref() == Some(deleted.as_path());
+    if was_open {
+        app.set_open(None);
     }
     Ok(app.store.list())
 }
@@ -397,7 +417,7 @@ fn project_folder(app: tauri::State<Files>) -> String {
 
 #[tauri::command]
 fn project_forget(app: tauri::State<Files>) {
-    *app.open.lock().unwrap() = Open { path: None };
+    app.set_open(None);
 }
 
 #[tauri::command]
@@ -699,6 +719,10 @@ pub fn run() {
             // of starting a second copy on the same files.
             let drop_window = window.clone();
             window.on_window_event(move |event| {
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    request_close(drop_window.app_handle());
+                }
                 if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
                     if let Some(path) = paths
                         .iter()
@@ -714,7 +738,12 @@ pub fn run() {
                 store,
                 bundle,
                 installer: install::Installer::default(),
-                open: Mutex::new(Open { path: None }),
+                open: Mutex::new(Open {
+                    path: boot["projectPath"]
+                        .as_str()
+                        .filter(|path| !path.is_empty())
+                        .map(PathBuf::from),
+                }),
             });
             menu::install(app.handle())?;
             update::watch(app.handle().clone());
@@ -748,6 +777,7 @@ pub fn run() {
             rtklib_convert,
             rtklib_run,
             app_info,
+            app_quit,
             log_frontend_error,
             open_logs
         ])
@@ -788,6 +818,23 @@ mod tests {
     use tauri::ipc::{CallbackFn, InvokeBody};
     use tauri::test::{get_ipc_response, mock_builder, mock_context, noop_assets, MockRuntime};
     use tauri::webview::InvokeRequest;
+
+    #[test]
+    fn the_next_launch_reopens_a_file_from_outside_the_projects_folder() {
+        let root = std::env::temp_dir().join(format!("northstar-boot-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = Store::open(root.join("data")).unwrap();
+        let outside = root.join("lot.northstar");
+        std::fs::write(&outside, br#"{"points":[]}"#).unwrap();
+        store.remember_open(Some(&outside)).unwrap();
+        assert_eq!(
+            boot_payload(&store, None)["projectPath"],
+            outside.display().to_string()
+        );
+        store.remember_open(None).unwrap();
+        assert!(boot_payload(&store, None)["project"].is_null());
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn export_keeps_the_extension_a_typed_name_drops() {

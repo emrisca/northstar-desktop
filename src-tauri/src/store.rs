@@ -145,12 +145,16 @@ impl Store {
     /// a second instance's launch argument need.
     pub fn read_any(&self, path: &Path) -> Result<String> {
         let text = fs::read_to_string(path)?;
-        parse_document(&text)?;
+        // Any JSON object parses. Without waypoints it is somebody else's file,
+        // and adopting it would let the next save overwrite it.
+        if !parse_document(&text)?.get("points").is_some_and(Value::is_array) {
+            return Err(StoreError::Format("no waypoints in this file".into()));
+        }
         Ok(text)
     }
 
     /// Write a project into the projects folder under a name derived from its
-    /// own workspace name. Saving the same project twice keeps one file.
+    /// own workspace name. Later saves pass that file back as `existing`.
     pub fn save(&self, existing: Option<&Path>, document: &Value) -> Result<Entry> {
         let document = migrate(document.clone())?;
         // A project opened from elsewhere keeps writing where it came from;
@@ -210,25 +214,31 @@ impl Store {
         Ok(())
     }
 
-    /// A file name from the project's own name, with a number if that name is
-    /// taken by a different project.
+    /// An unused file name from the project's own name. Never an existing file:
+    /// two projects may share a name, and saving one must not replace the other.
+    /// A project that already has a file is saved there, not through here.
     pub fn path_for_name(&self, name: &str) -> PathBuf {
         let stem = slug(name);
         let mut path = self.projects_dir().join(format!("{stem}.northstar.json"));
         let mut n = 2;
         while path.exists() {
-            let taken = fs::read_to_string(&path)
-                .ok()
-                .and_then(|text| parse_document(&text).ok())
-                .map(|document| project_name(&document) == name)
-                .unwrap_or(false);
-            if taken {
-                break;
-            }
             path = self.projects_dir().join(format!("{stem}-{n}.northstar.json"));
             n += 1;
         }
         path
+    }
+
+    /// Record which file is open, anywhere on disk, so the next launch saves
+    /// back to it. `None` records that no file is open.
+    pub fn remember_open(&self, path: Option<&Path>) -> io::Result<()> {
+        let text = path.map(|path| path.display().to_string()).unwrap_or_default();
+        write_atomic(&self.root.join("last-open"), text.as_bytes())
+    }
+
+    /// The outer `None` means nothing was ever recorded, as after an upgrade.
+    pub fn last_open(&self) -> Option<Option<PathBuf>> {
+        let text = fs::read_to_string(self.root.join("last-open")).ok()?;
+        Some((!text.is_empty()).then(|| PathBuf::from(text)))
     }
 
     /// The settings file, or an empty document. A settings file that cannot be
@@ -632,11 +642,23 @@ mod tests {
         let store = fixture.store();
         let path = fixture.root.join("notes.json");
         fs::write(&path, br#"{"hello":"world"}"#).unwrap();
-        // A bare object is accepted as a project, which is what the web build
-        // did; what is refused is a document that is not one at all.
+        // Somebody else's JSON must be refused, or the next save overwrites it.
+        assert!(store.read_any(&path).is_err());
+        fs::write(&path, br#"{"points":[]}"#).unwrap();
         assert!(store.read_any(&path).is_ok());
         fs::write(&path, b"[1,2,3]").unwrap();
         assert!(store.read_any(&path).is_err());
+    }
+
+    #[test]
+    fn a_new_project_never_takes_an_existing_file() {
+        let fixture = Fixture::new("same-name");
+        let store = fixture.store();
+        let first = store.save(None, &web_project()).unwrap();
+        let before = fs::read_to_string(&first.path).unwrap();
+        let second = store.save(None, &web_project()).unwrap();
+        assert_ne!(first.path, second.path);
+        assert_eq!(fs::read_to_string(&first.path).unwrap(), before);
     }
 
     #[test]

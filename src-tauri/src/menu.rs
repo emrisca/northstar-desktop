@@ -61,7 +61,8 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
         Some("CmdOrCtrl+P"),
     )?;
     let close = PredefinedMenuItem::close_window(app, None)?;
-    let quit = PredefinedMenuItem::quit(app, Some("Quit Northstar"))?;
+    // Not the predefined item: that ends the process before a pending save.
+    let quit = item(app, "app.quit", "Quit Northstar", Some("CmdOrCtrl+Q"))?;
     let logs = item(app, "help.logs", "Open Log Folder", None)?;
     let fullscreen = PredefinedMenuItem::fullscreen(app, None)?;
     let separator = PredefinedMenuItem::separator(app)?;
@@ -121,6 +122,10 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
 
     app.on_menu_event(|app, event| {
         let id = event.id().0.as_str();
+        if id == "app.quit" {
+            crate::request_close(app);
+            return;
+        }
         let action = match id {
             "app.about" | "help.about" => Some("about"),
             "app.settings" | "file.settings" => Some("settings"),
