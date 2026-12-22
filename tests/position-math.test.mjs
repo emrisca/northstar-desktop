@@ -201,13 +201,13 @@ const platform = { darwin: 'macos', win32: 'windows' }[process.platform];
 const engine = platform && fileURLToPath(new URL(
   `../src-tauri/resources/rtklib/${platform}/bin/rnx2rtkp${platform === 'windows' ? '.exe' : ''}`, import.meta.url));
 
-function roverHeight(source) {
+function roverHeight(source, reference) {
   const job = zeroBaseline();
   const { northstarPostprocess: P, northstarGNSS: G } = load('postprocess.js', 'gnss.js');
   const rover = P.parseRinex(job.obs(2), 'rover.obs'), base = P.parseRinex(job.obs(1.5), 'base.obs');
   const config = P.buildRtkConfig(rover, base,
     { posMode: 'static', frequency: 'l1', solutionType: 'forward', elevationMask: 15, arMode: 'continuous', maxAge: 30, ephemeris: 'brdc' },
-    { basePosition: { lat: job.lat, lon: job.lon, height: job.height, source } });
+    { basePosition: { lat: job.lat, lon: job.lon, height: job.height, source, reference } });
   const dir = mkdtempSync(join(tmpdir(), 'northstar-antenna-'));
   try {
     const files = { 'job.conf': config, 'rover.obs': job.obs(2), 'base.obs': job.obs(1.5), 'base.nav': job.nav };
@@ -233,4 +233,9 @@ test('a published ARP base coordinate does not get the base antenna height again
 test('a base mark from its RINEX header gets the base antenna height once', { skip }, () => {
   // Base mark at 100 m, antenna 1.5 m above it, rover antenna 2 m above its mark.
   near(roverHeight('rinex'), 99.5, 0.02, 'rover height');
+});
+
+test('a chosen base reference overrides what the source implies', { skip }, () => {
+  near(roverHeight('manual', 'arp'), 98, 0.02, 'typed ARP');
+  near(roverHeight('manual', 'mark'), 99.5, 0.02, 'typed ground mark');
 });

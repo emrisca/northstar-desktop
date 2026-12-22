@@ -935,6 +935,14 @@
     return name.padEnd(19, ' ') + '=' + value;
   }
 
+  // What the base coordinate refers to. An ARP already includes the antenna height;
+  // a ground mark needs the base header's height added. Unless the user chose,
+  // only a published NGS coordinate is an ARP.
+  function baseReference(position) {
+    if (position && position.reference) return position.reference;
+    return position && position.source === 'ngs' ? 'arp' : 'mark';
+  }
+
   function buildRtkConfig(rover, base, options, extras) {
     const detail = extras || {};
     const basePosition = detail.basePosition !== undefined ? detail.basePosition : state.basePosition;
@@ -948,9 +956,8 @@
     const baseUp = Number(position.height);
     const frame = position.frame || 'unknown';
     const epoch = position.epoch ? ' at epoch ' + position.epoch : '';
-    // A published NGS coordinate is already the ARP. '*' would make RTKLIB add the
-    // base header's antenna height on top of it. Other sources keep the header height.
-    const baseIsArp = position.source === 'ngs';
+    // For an ARP, '*' would make RTKLIB add the base header's antenna height twice.
+    const baseIsArp = baseReference(position) === 'arp';
     return [
       '# Northstar GNSS correction job',
       '# Generated ' + new Date().toISOString(),
@@ -1046,7 +1053,7 @@
       'Reference position: ' + (basePosition.label || basePosition.source || '—'),
       'Reference frame: ' + (basePosition.frame || 'not stated') + (basePosition.epoch ? ' · epoch ' + basePosition.epoch : ''),
       'Output frame: ' + (basePosition.frame || 'not stated') + ' · heights ellipsoidal',
-      basePosition.source === 'ngs'
+      baseReference(basePosition) === 'arp'
         ? 'Base coordinate: ARP (antenna reference point)'
         : 'Base coordinate: mark; the base RINEX antenna height is added',
       'Mode:    ' + options.posMode + ' · ' + options.frequency + ' · elevation mask ' + options.elevationMask + '°',
@@ -2169,7 +2176,10 @@
       + '<label class="pp-field">Latitude<input type="number" step="any" data-pp-base-field="lat" value="' + esc(fieldValue(position.lat)) + '" placeholder="30.4074193"></label>'
       + '<label class="pp-field">Longitude<input type="number" step="any" data-pp-base-field="lon" value="' + esc(fieldValue(position.lon)) + '" placeholder="-91.1802542"></label>'
       + '<label class="pp-field">Ellipsoid height (m)<input type="number" step="any" data-pp-base-field="height" value="' + esc(fieldValue(position.height)) + '" placeholder="-5.204"></label>'
-      + '</div><div class="pp-note"><b>' + esc(position.label || (validBasePosition(position) ? 'Manual reference position' : 'No base coordinate yet')) + '</b>'
+      + '</div><label class="pp-field">Coordinate refers to<select data-pp-base-reference>'
+      + '<option value="mark"' + (baseReference(position) === 'mark' ? ' selected' : '') + '>Ground mark · adds the base antenna height</option>'
+      + '<option value="arp"' + (baseReference(position) === 'arp' ? ' selected' : '') + '>Antenna reference point (ARP) · height already included</option>'
+      + '</select></label><div class="pp-note"><b>' + esc(position.label || (validBasePosition(position) ? 'Manual reference position' : 'No base coordinate yet')) + '</b>'
       + (position.frame ? ' · ' + esc(position.frame) : '') + (position.epoch ? ' · epoch ' + esc(position.epoch) : '') + (position.sourceEpoch && position.sourceEpoch !== position.epoch ? ' · published at ' + esc(position.sourceEpoch) : '')
       + '<br>Choosing a published frame loads its coordinate. For a manual coordinate the frame is a label; Northstar never transforms it silently. The corrected point inherits this frame, and heights are ellipsoidal.</div>'
       + (!validBasePosition(position) ? '<div class="pp-note error">Enter the published latitude, longitude and ellipsoid height. Without a base coordinate the job is blocked.</div>' : '')
@@ -2647,6 +2657,7 @@
     const current = state.basePosition || {};
     state.basePosition = {
       ...current,
+      reference: baseReference(current),
       lat: field === 'lat' ? numeric : Number(current.lat),
       lon: field === 'lon' ? numeric : Number(current.lon),
       height: field === 'height' ? numeric : Number(current.height),
@@ -2661,6 +2672,13 @@
     state.persistedSignature = '';
   }
 
+  // The coordinate and its source stay as they are; only its meaning changes.
+  function setBaseReference(value) {
+    state.basePosition = { ...(state.basePosition || {}), reference: value === 'arp' ? 'arp' : 'mark' };
+    state.job = null;
+    state.persistedSignature = '';
+  }
+
   function setBaseFrame(name) {
     if (name && state.baseFrames && state.baseFrames[name] && chooseBaseFrame(name, state.rover ? state.rover.firstMs : null)) {
       state.job = null;
@@ -2671,6 +2689,7 @@
     state.baseFrame = '';
     state.basePosition = {
       ...current,
+      reference: baseReference(current),
       source: 'manual',
       label: validBasePosition(current) ? 'Manual reference position · ' + (name || 'frame not stated') : 'No base coordinate yet',
       frame: name || ''
@@ -2867,6 +2886,9 @@
         render();
       } else if (target.dataset.ppBaseField) {
         setBasePositionField(target.dataset.ppBaseField, target.value);
+        render();
+      } else if (target.dataset.ppBaseReference !== undefined) {
+        setBaseReference(target.value);
         render();
       } else if (target.dataset.ppBaseFrame !== undefined) {
         setBaseFrame(target.value);
