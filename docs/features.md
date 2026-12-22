@@ -16,7 +16,7 @@ Every behaviour in the web build, grouped by where the person meets it. The file
 
 ## 2. Overlays
 
-- Assessor parcel lines from free statewide services, picked per viewport from a registry covering 22 states, with a source pin, zoom limit at level 12, a subset notice on busy viewports, and stale request aborts. `parcels.js`
+- Assessor parcel lines from free statewide services, picked per viewport from a registry covering 21 states, with a source pin, zoom limit at level 12, a subset notice on busy viewports, and stale request aborts. `parcels.js`
 - Terrain overlays: hillshade, slope and contours, each with an opacity slider. `mapstyles.js`
 - Geology from Macrostrat, water features from USGS hydrography, PLSS from BLM, public lands from PAD-US. `mapstyles.js`
 - NOAA coastal data as an external link to the Data Access Viewer. `app.js`
@@ -169,3 +169,13 @@ The web build keeps all of this in `localStorage`. The desktop build keeps the p
 - The web build caches its shell and mapping libraries with a service worker. The desktop build removes the service worker because the files are already local, and loads its libraries from disk in batch 1.
 - The blank grid stays fully editable without a connection, and the offline banner offers it when tile requests fail. `app.js`
 - Online tiles, terrain, parcel lines, the historical watch and NOAA searches need a connection. `app.js`, `parcels.js`, `terrain.js`, `postprocess.js`
+
+## 19. Survey tools and conveniences
+
+- Deed entry from bearings or azimuths and distances, with closure error and precision. `tools.js`
+- Stakeout: distance, bearing and north/east offsets from the map center, a waypoint or the device location. `tools.js`
+- On-screen line table with copy and CSV export; terrain profile readout and CSV export. `tools.js`
+- Field photos on waypoints, kept on the computer and not in the project file. `tools.js`
+- Desktop only: save the visible USGS topographic or aerial area for offline use. `tools.js`
+- `?` lists the keyboard shortcuts; `F` fits the project and `N` resets north. `tools.js`
+- Objects and Waypoints tabs in the left panel; map picker grid with filters, favorites and recents. `redesign.js`, `mapstyles.js`

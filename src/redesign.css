@@ -1,0 +1,29 @@
+/* Tabbed left panel. These override the older three-section dock. */
+:root,#app .workspace{--dock-width:280px}
+.left-panel{display:flex!important;flex-direction:column;min-height:0;overflow:hidden}
+.panel-tabs{order:0;display:flex;gap:4px;padding:8px 8px 0;border-bottom:1px solid var(--line)}
+.panel-tabs button{flex:1;border:0;border-bottom:2px solid transparent;background:none;color:var(--soft);padding:7px 4px;font:600 12.5px Roboto,Arial,sans-serif;cursor:pointer}
+.panel-tabs button[aria-selected="true"]{color:var(--blue);border-bottom-color:var(--blue)}
+.panel-tabs em{font-style:normal;color:var(--muted);margin-left:4px}
+.left-panel>.dock-panels{display:contents!important}
+.left-panel>.dock-row-splitter,.left-panel .dock-panels>.dock-row-splitter,.left-panel .waypoint-heading,.left-panel .left-spacer,.left-panel .left-footer,.left-panel .dock-view-toggle{display:none!important}
+.left-panel #treeSection{order:1;flex:1 1 0;min-height:0;display:flex!important;flex-direction:column;height:auto}
+.left-panel #treeSection #treeChildren{flex:1 1 auto;max-height:none!important;overflow:auto}
+.left-panel #waypointContent{order:1;flex:1 1 0;min-height:0;display:block!important;overflow:auto}
+.left-panel[data-tab="objects"] #waypointContent,.left-panel[data-tab="waypoints"] #treeSection{display:none!important}
+.left-panel .right-heading{order:2;display:flex!important;border-top:1px solid var(--line)}
+.left-panel #inspectorContent{order:3;display:block!important;flex:0 1 auto;max-height:55%;overflow:auto}
+.left-panel:has(.inspector-empty) .right-heading,.left-panel:has(.inspector-empty) #inspectorContent{display:none!important}
+
+/* Map picker: two across, with filters, favorites and recent maps. */
+.msp-filters{display:flex;flex-wrap:wrap;gap:6px;padding:10px 14px 0}
+.msp-filters button{border:1px solid var(--line);background:var(--panel);color:var(--soft);border-radius:999px;padding:4px 10px;font-size:11.5px;cursor:pointer}
+.msp-filters button[aria-pressed="true"]{border-color:var(--blue);color:var(--blue);background:var(--blue2)}
+.map-style-panel .msp-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.msp-item{position:relative;display:flex}
+.map-style-panel .msp-grid .map-choice{flex-direction:column;align-items:stretch;gap:6px;padding:6px;text-align:left}
+.map-style-panel .msp-grid .msp-thumb{flex:0 0 78px;height:78px}
+.map-style-panel .msp-grid .msp-text small{font-size:10.5px}
+.msp-tag{display:inline-block;margin-top:4px;padding:1px 6px;border-radius:999px;background:var(--panel2);color:var(--soft);font-size:10px;font-weight:600}
+.msp-fav{position:absolute;top:10px;left:10px;width:24px;height:24px;border:0;border-radius:50%;background:rgba(255,255,255,.92);color:#8a93a3;cursor:pointer;font-size:15px;line-height:1}
+.msp-fav[aria-pressed="true"]{color:#e3a008}

@@ -1,5 +1,19 @@
 # Release notes
 
+## 0.1.20 — languages, new survey tools and better parcel lines
+
+- Mexican Spanish, Chinese, Hindi, Arabic, French and Portuguese, including the
+  plan sheet. Spanish covers nearly everything; the others cover the main
+  screens. Machine translated, so check surveying terms before relying on them.
+- Deed entry from bearings and distances, stakeout, a line table, field photos
+  on waypoints and saving a USGS map area for offline use.
+- Objects and Waypoints tabs in the left panel and a new map picker grid.
+- Parcel lines load far more parcels, show more clearly and report problems.
+  Alaska is no longer offered because its service now requires a login.
+- Coordinate search accepts longitude first and decimal commas. `?` lists the
+  keyboard shortcuts.
+- A base station coordinate can be marked as a ground mark or antenna point.
+
 ## 0.1.19 — survey tools on the 3D globe, plan sheets and safer saves
 
 - The surveying tools, map overlays and parcel lines now work on the 3D globe,

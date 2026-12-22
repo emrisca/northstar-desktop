@@ -135,7 +135,7 @@
       const g = feature.geometry;
       const polygons = !g ? [] : g.type === 'Polygon' ? [g.coordinates] : g.type === 'MultiPolygon' ? g.coordinates : [];
       for (const ring of polygons.flat()) {
-        parcelSource.entities.add({ polyline: { positions: Cesium.Cartesian3.fromDegreesArray(ring.flatMap(p => [p[0], p[1]])), width: 1.5, material, clampToGround: true } });
+        parcelSource.entities.add({ polyline: { positions: Cesium.Cartesian3.fromDegreesArray(ring.flatMap(p => [p[0], p[1]])), width: 2.5, material, clampToGround: true } });
       }
     }
     viewer.scene.requestRender();

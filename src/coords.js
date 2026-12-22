@@ -200,6 +200,16 @@
     return p;
   }
 
+  /* "25,6866 -100,3161" uses decimal commas, and "-100.3161, 25.6866" is longitude first. */
+  function forgive(text) {
+    const value = String(text == null ? '' : text).trim();
+    const commas = value.match(/^(-?\d{1,3}),(\d{3,})[\s;]+(-?\d{1,3}),(\d{3,})$/);
+    const source = commas ? commas[1] + '.' + commas[2] + ', ' + commas[3] + '.' + commas[4] : value;
+    const pair = source.match(/^(-?\d+(?:\.\d+)?)[\s,;]+(-?\d+(?:\.\d+)?)$/);
+    if (pair && Math.abs(+pair[1]) > 90 && Math.abs(+pair[1]) <= 180 && Math.abs(+pair[2]) <= 90) return pair[2] + ', ' + pair[1];
+    return source;
+  }
+
   function clean(text) {
     return String(text == null ? '' : text)
       .replace(/[º°˚]/g, '°')
@@ -397,7 +407,7 @@
     return null;
   }
 
-  const api = { parse, toMGRS, fromMGRS, utmForward, utmInverse, zoneFor, bandFor, toDMS, toDDM, formatUTM };
+  const api = { parse: text => parse(forgive(text)), toMGRS, fromMGRS, utmForward, utmInverse, zoneFor, bandFor, toDMS, toDDM, formatUTM };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof window !== 'undefined') window.northstarCoords = api;
 })();

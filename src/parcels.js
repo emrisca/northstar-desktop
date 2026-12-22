@@ -11,6 +11,8 @@
 // extents so panning back is instant.
 (function () {
   const ZOOM_MIN = 12;
+  const FEATURE_MAX = 5000; // Services return 200 to 2,000 per request, so larger areas are paged.
+  const PAD = 0.2;          // Load a margin so small pans keep their lines.
   const QUERY_TIMEOUT = 25000;
   const CACHE_MAX = 10;
 
@@ -27,7 +29,6 @@
     { id: 'WI', state: 'Wisconsin', name: 'Statewide parcel database', url: 'https://services3.arcgis.com/n6uYoouQZW75n5WI/arcgis/rest/services/Wisconsin_Statewide_Parcels_DB/FeatureServer/0', bbox: [-93.0, 42.4, -86.7, 47.2], attribution: 'Wisconsin State Cartographer\u2019s Office' },
     { id: 'MA', state: 'Massachusetts', name: 'Property tax parcels', url: 'https://services1.arcgis.com/hGdibHYSPO59RG1h/arcgis/rest/services/Massachusetts_Property_Tax_Parcels/FeatureServer/0', bbox: [-73.6, 41.2, -69.8, 42.9], attribution: 'MassGIS', caveat: 'Boston is mapped separately.' },
     { id: 'MT', state: 'Montana', name: 'Cadastral parcels', url: 'https://gis.dnrc.mt.gov/arcgis/rest/services/DNRALL/Cadastral/FeatureServer/0', bbox: [-116.1, 44.3, -104.0, 49.1], attribution: 'Montana State Library, MT Dept. of Revenue', caveat: 'Some public-land areas are missing.' },
-    { id: 'AK', state: 'Alaska', name: 'Parcel compilation', url: 'https://services1.arcgis.com/7HDiw78fcUiM2BWn/arcgis/rest/services/AK_Parcels/FeatureServer/0', bbox: [-179.3, 51.2, -129.9, 71.5], attribution: 'Alaska DFFP', caveat: 'Non-authoritative, coverage varies by borough.' },
     { id: 'ID', state: 'Idaho', name: 'Parcels, participating counties', url: 'https://services1.arcgis.com/CNPdEkvnGl65jCX8/ArcGIS/rest/services/Public_Idaho_Parcels_/FeatureServer/7', bbox: [-117.3, 42.0, -111.0, 49.1], attribution: 'Idaho Parcel Data Exchange', caveat: 'County participation is still growing.' },
     { id: 'IN', state: 'Indiana', name: 'Parcel boundaries', url: 'https://gisdata.in.gov/server/rest/services/Hosted/Parcel_Boundaries_of_Indiana_Current/FeatureServer/0', bbox: [-88.2, 37.7, -84.7, 41.8], attribution: 'Indiana Geographic Information Office' },
     { id: 'WA', state: 'Washington', name: 'Current tax parcels', url: 'https://services.arcgis.com/jsIt88o09Q0r1j8h/arcgis/rest/services/Current_Parcels/FeatureServer/0', bbox: [-125.0, 45.5, -116.9, 49.1], attribution: 'Washington State Parcels Project', caveat: 'Counties without digital parcels are absent.' },
@@ -53,6 +54,7 @@
   let abort = null;
   let timer = 0;
   let lastKey = '';
+  let pendingKey = '';
   let lastMessage = '';
   const cache = new Map();
 
@@ -68,8 +70,9 @@
     return lon >= box[0] && lon <= box[2] && lat >= box[1] && lat <= box[3];
   }
 
-  function sourceAt(lat, lon) {
-    return SOURCES.find(s => inside(s.bbox, lat, lon)) || null;
+  // State boxes overlap along borders, so every match is a candidate.
+  function sourcesAt(lat, lon) {
+    return SOURCES.filter(s => inside(s.bbox, lat, lon));
   }
 
   function clip(view, box) {
@@ -121,7 +124,7 @@
     return layer;
   }
 
-  function queryUrl(src, box, fields) {
+  function queryUrl(src, box, fields, offset) {
     const params = new URLSearchParams({
       where: '1=1',
       geometry: box.join(','),
@@ -135,6 +138,7 @@
       maxAllowableOffset: '0.00002',
       f: 'geojson'
     });
+    if (offset) params.set('resultOffset', offset);
     return src.url + '/query?' + params.toString();
   }
 
@@ -149,15 +153,15 @@
     render = L.geoJSON(data, {
       pane: 'northstarParcels',
       interactive: false,
-      style: { color: '#ff9100', weight: 1.1, opacity: 0.9, fill: false, lineJoin: 'round' },
+      style: { color: '#ff6d00', weight: 2, opacity: 1, fill: false, lineJoin: 'round' },
       smoothFactor: 0.4
     });
     layer.addLayer(render);
     if (globe()) globe().showParcels(data);
     currentBox = box;
     const count = (data.features || []).length;
-    const more = data.properties && data.properties.exceededTransferLimit;
-    status((more ? 'Showing ' + count + ' parcels (subset \u2014 zoom in) \u00b7 ' : count + ' parcels \u00b7 ') + src.state + ' \u00b7 \u00a9 ' + src.attribution);
+    const more = truncated(data);
+    status(!count ? 'No parcels in this area \u00b7 ' + src.state : (more ? 'Showing ' + count + ' parcels (subset \u2014 zoom in) \u00b7 ' : count + ' parcels \u00b7 ') + src.state + ' \u00b7 \u00a9 ' + src.attribution);
     if (window.northstarApp && window.northstarApp.draw) window.northstarApp.draw();
   }
 
@@ -170,69 +174,142 @@
     }
   }
 
-  async function fetchParcels(src, box, key) {
+  const truncated = data => !!(data.exceededTransferLimit || (data.properties && data.properties.exceededTransferLimit));
+
+  function tell(text) {
+    if (window.northstarApp && window.northstarApp.message) window.northstarApp.message(text);
+  }
+
+  async function request(url, signal) {
+    const response = await fetch(url, { signal, mode: 'cors' });
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    const data = await response.json();
+    if (!data || data.error) throw new Error((data && data.error && data.error.message) || 'ArcGIS error');
+    return data;
+  }
+
+  // One source: the first page, then more while the service says there are more.
+  async function load(src, box, signal, progress) {
+    let fields, data;
+    try { data = await request(queryUrl(src, box), signal); }
+    catch (err) {
+      if (signal.aborted) throw err;
+      // Some layers refuse a named attribute list; others fail once and then answer.
+      fields = '*';
+      data = await request(queryUrl(src, box, fields), signal);
+    }
+    let more = truncated(data);
+    while (more && data.features.length < FEATURE_MAX) {
+      progress(data);
+      let page;
+      try { page = await request(queryUrl(src, box, fields, data.features.length), signal); }
+      catch (err) { if (signal.aborted) throw err; break; }
+      if (!page.features.length) break;
+      data.features = data.features.concat(page.features);
+      more = truncated(page);
+    }
+    data.properties = Object.assign({}, data.properties, { exceededTransferLimit: more });
+    delete data.exceededTransferLimit;
+    return data;
+  }
+
+  function cancel() {
     if (abort) abort.abort();
+    abort = null;
+    pendingKey = '';
+  }
+
+  async function fetchParcels(candidates, box, key) {
+    cancel();
     const controller = new AbortController();
     abort = controller;
-    const timeout = setTimeout(() => controller.abort(), QUERY_TIMEOUT);
-    status('Loading parcels \u2026 ' + src.state);
-    try {
-      let response = await fetch(queryUrl(src, box), { signal: controller.signal, mode: 'cors' });
-      let data = response.ok ? await response.json() : null;
-      // Some layers refuse an empty or named attribute list; retry once with every field.
-      if (!response.ok || (data && data.error)) {
-        response = await fetch(queryUrl(src, box, '*'), { signal: controller.signal, mode: 'cors' });
-        data = response.ok ? await response.json() : null;
-      }
-      if (!response.ok) throw new Error('HTTP ' + response.status);
-      if (!data || data.error) throw new Error((data && data.error && data.error.message) || 'ArcGIS error');
+    pendingKey = key;
+    let timedOut = false;
+    let timeout = 0;
+    const allow = () => {
       clearTimeout(timeout);
+      timeout = setTimeout(() => { timedOut = true; controller.abort(); }, QUERY_TIMEOUT);
+    };
+    let src = candidates[0];
+    let shown = false;
+    try {
+      let data = null;
+      let failure = null;
+      for (const candidate of candidates) {
+        src = candidate;
+        status('Loading parcels \u2026 ' + src.state);
+        allow();
+        try {
+          data = await load(src, box, controller.signal, partial => { if (enabled) { shown = true; draw(src, partial, box); allow(); } });
+        } catch (err) {
+          if (controller.signal.aborted) throw err;
+          failure = err;
+          continue;
+        }
+        if (data.features.length) break;
+      }
+      if (!data) throw failure;
       if (!enabled) return;
       lastKey = key;
-      remember(key, data);
+      remember(key, { src, data, box });
       noteSource(src);
       draw(src, data, box);
     } catch (err) {
-      clearTimeout(timeout);
-      if (err.name === 'AbortError') return;
-      clear();
+      if (controller.signal.aborted && !timedOut) return; // replaced by a newer request
       lastKey = '';
+      // Lines already on screen are still useful, so leave them.
+      if (!shown && currentBox && !overlaps(currentBox, box)) clear();
       status('Parcel source unavailable \u00b7 ' + src.state);
-      if (window.northstarApp && window.northstarApp.message) window.northstarApp.message('Parcel lines: ' + err.message);
+      tell('Parcel lines: ' + src.state + (timedOut ? ' is not responding. Try again later.' : ' is unavailable right now.'));
     } finally {
-      if (abort === controller) abort = null;
+      clearTimeout(timeout);
+      if (abort === controller) { abort = null; pendingKey = ''; }
     }
   }
+
+  const overlaps = (a, b) => !!clip(a, b);
+  const contains = (outer, box) => outer[0] <= box[0] && outer[1] <= box[1] && outer[2] >= box[2] && outer[3] >= box[3];
 
   function refresh(force) {
     if (!enabled || !map) return;
     const { zoom, centre, view } = viewport();
-    if (zoom < ZOOM_MIN) {
+    const stop = text => {
+      cancel();
       clear();
-      status('Zoom in for parcel lines');
+      lastKey = '';
+      status(text);
+      if (force) tell(text);
+    };
+    if (zoom < ZOOM_MIN) return stop('Zoom in for parcel lines');
+    const chosen = selectedId === 'auto' ? sourcesAt(centre.lat, centre.lng) : [get(selectedId)].filter(Boolean);
+    if (!chosen.length) return stop('No free statewide parcel source covers this area');
+    const candidates = chosen.filter(s => clip(view, s.bbox));
+    if (!candidates.length) return stop('Move the map into ' + chosen[0].state);
+    const width = view[2] - view[0], height = view[3] - view[1];
+    const padded = [view[0] - width * PAD, view[1] - height * PAD, view[2] + width * PAD, view[3] + height * PAD];
+    const box = padded.map(v => +v.toFixed(5));
+    const seen = clip(view, candidates[0].bbox);
+    const ids = candidates.map(s => s.id).join('+');
+    // A complete earlier answer that covers the screen needs no new request.
+    const hit = !force && [...cache.entries()].reverse().find(([k, v]) =>
+      k.startsWith(ids + ':') && contains(v.box, seen) && !truncated(v.data) && v.box[2] - v.box[0] < width * 3);
+    if (hit) {
+      cancel();
+      const [key, v] = hit;
+      if (key !== lastKey || !render) { noteSource(v.src); draw(v.src, v.data, v.box); lastKey = key; }
       return;
     }
-    const src = selectedId === 'auto' ? sourceAt(centre.lat, centre.lng) : get(selectedId);
-    if (!src) {
-      clear();
-      status('No free statewide parcel source covers this area');
-      return;
-    }
-    const box = clip(view, src.bbox);
-    if (!box) {
-      clear();
-      status('Move the map into ' + src.state);
-      return;
-    }
-    const key = src.id + ':' + box.map(v => v.toFixed(3)).join(',');
-    if (!force && key === lastKey && render) return;
+    const key = ids + ':' + box.map(v => v.toFixed(3)).join(',');
+    if (!force && (key === pendingKey || (key === lastKey && render))) return;
     if (!force && cache.has(key)) {
-      noteSource(src);
-      draw(src, cache.get(key), box);
+      const v = cache.get(key);
+      cancel();
+      noteSource(v.src);
+      draw(v.src, v.data, v.box);
       lastKey = key;
       return;
     }
-    fetchParcels(src, box, key);
+    fetchParcels(candidates, box, key);
   }
 
   function schedule() {
@@ -253,7 +330,7 @@
     enabled = !!on;
     clearTimeout(timer);
     if (!enabled) {
-      if (abort) abort.abort();
+      cancel();
       clear();
       status('Parcel lines off');
       return;
