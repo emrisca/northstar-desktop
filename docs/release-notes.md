@@ -1,5 +1,21 @@
 # Release notes
 
+## 0.1.19 — survey tools on the 3D globe, plan sheets and safer saves
+
+- The surveying tools, map overlays and parcel lines now work on the 3D globe,
+  with a 2D/3D view, reset to north and free terrain that needs no account.
+- Print a survey-style plan sheet as PDF or PNG (Project > Print plan sheet).
+- A NOAA base station no longer has its antenna height added twice. Rover
+  heights from such jobs could be too high; check old jobs whose base RINEX
+  header has a non-zero `ANTENNA: DELTA H/E/N`.
+- DXF project exports measure what their labels say. Apart from the first
+  waypoint, their coordinates are no longer true grid coordinates.
+- Fixes to imports, coordinates, offsets, ground factor and parcel partition.
+- Automatic backups with restore, and deleting moves a project to the Trash.
+- Smoother zoom, no blank "map data not available" tiles, an INEGI topographic
+  map for Mexico, a clearer section grid, a tabbed Settings window and new
+  precision settings.
+
 ## 0.1.18 — the save dialog stops freezing the window
 
 Choosing an export opened the native save panel and then left the whole window
