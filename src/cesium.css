@@ -9,7 +9,8 @@
 }
 body.globe-engine #cesiumMap { display: block; }
 body.globe-engine #vectorMap { display: none !important; }
-body.globe-engine #mapCanvas { display: none !important; }
+/* Transparent overlay: the globe underneath keeps every pointer event. */
+body.globe-engine #mapCanvas { position: absolute; inset: 0; z-index: 1; pointer-events: none !important; background: none; }
 body.globe-engine .map-wrap { background: #0d1117; }
 body.globe-engine .history-bar,
 body.globe-engine .overlay-control,
@@ -86,7 +87,14 @@ body.globe-engine .parcel-toggle { display: none !important; }
 
 /* The globe is a native 3D surface; keep its cursor explicit for each tool. */
 body.globe-engine #mapWrap[data-active-tool="point"] #cesiumMap canvas,
+body.globe-engine #mapWrap[data-active-tool="measure"] #cesiumMap canvas,
 body.globe-engine #mapWrap[data-active-tool="line"] #cesiumMap canvas,
 body.globe-engine #mapWrap[data-active-tool="polyline"] #cesiumMap canvas,
 body.globe-engine #mapWrap[data-active-tool="select"] #cesiumMap canvas { cursor: crosshair; }
 body.globe-engine .map-status { border-top-color: #2a3444; }
+
+/* Tilt only exists on the globe. */
+#tiltBtn { display: none; font: 700 11px Roboto, Arial, sans-serif; }
+body.globe-engine #tiltBtn { display: block; }
+#northBtn { display: none; place-items: center; }
+body.globe-engine #northBtn { display: grid; }

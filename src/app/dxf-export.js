@@ -1,0 +1,4 @@
+/* Functions split from app.js; loaded before it and sharing its global scope. */
+function dxfDmsText(deg){const total=Math.round(Math.abs(Number(deg))*3600),d=Math.floor(total/3600),m=Math.floor(total%3600/60),s=total%60;return d+'\u00b0'+String(m).padStart(2,'0')+"'"+String(s).padStart(2,'0')+'"'}
+function dxfBearingText(az){let a=((Number(az)%360)+360)%360;const ns=a<=90||a>=270?'N':'S',ew=a<180?'E':'W',angle=a<=90?a:a<=180?180-a:a<=270?a-180:360-a;return ns+' '+dxfDmsText(angle)+' '+ew}
+function dxfPolygonCentroid(verts){let twice=0,cx=0,cy=0;for(let i=0;i<verts.length;i++){const a=verts[i],b=verts[(i+1)%verts.length],cross=a.x*b.y-b.x*a.y;twice+=cross;cx+=(a.x+b.x)*cross;cy+=(a.y+b.y)*cross}if(!twice){const n=verts.length||1;return{x:verts.reduce((s,v)=>s+v.x,0)/n,y:verts.reduce((s,v)=>s+v.y,0)/n}}return{x:cx/(3*twice),y:cy/(3*twice)}}

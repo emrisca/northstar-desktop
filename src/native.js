@@ -440,10 +440,112 @@
     return date.toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
   }
 
+  // The file whose earlier versions the dialog is showing, if any.
+  var historyFor = null;
+
+  /** Put an earlier version of a project file back and show it. */
+  function restoreVersion(path, backup) {
+    // The open project goes to disk first, so the version the restore sets
+    // aside is what is on screen. Another project only needs its pending edit.
+    var first = path === store.path
+      ? saveNow().then(function (entry) {
+          if (!entry) throw new Error('the current version could not be saved');
+        })
+      : flush();
+    return first
+      .then(function () {
+        // An autosave from here on would overwrite the restored file.
+        ready = false;
+        return invoke('project_restore', { path: path, backup: backup });
+      })
+      .then(function (opened) {
+        var known = store.projects.filter(function (entry) {
+          return entry.path === path;
+        })[0];
+        show(opened, {
+          id: known && known.id,
+          name: known && known.name,
+          message: 'Restored an earlier version'
+        });
+        return opened;
+      })
+      .catch(function (error) {
+        ready = true;
+        window.northstarApp && window.northstarApp.message('That version was not restored: ' + error);
+        return null;
+      });
+  }
+
+  function textButton(className, label, action) {
+    var button = document.createElement('button');
+    button.type = 'button';
+    button.className = className;
+    button.textContent = label;
+    button.addEventListener('click', action);
+    return button;
+  }
+
+  function note(text) {
+    var paragraph = document.createElement('p');
+    paragraph.className = 'projects-empty';
+    paragraph.textContent = text;
+    return paragraph;
+  }
+
+  function showHistory(path, title) {
+    var list = document.getElementById('projectsList');
+    if (!list) return Promise.resolve();
+    historyFor = path;
+    return invoke('project_backups', { path: path }).then(function (backups) {
+      if (historyFor !== path) return;
+      list.textContent = '';
+      list.appendChild(textButton('project-history', '← All projects', function () {
+        historyFor = null;
+        renderProjects();
+      }));
+      list.appendChild(note(backups && backups.length
+        ? 'Earlier versions of ' + title + '. The current one is kept before it is replaced.'
+        : 'No earlier versions of ' + title + ' yet.'));
+      (backups || []).forEach(function (backup) {
+        var item = document.createElement('div');
+        item.className = 'project-item';
+        var label = document.createElement('span');
+        label.className = 'project-row';
+        label.textContent = new Date(backup.taken).toLocaleString() + ' · ' +
+          backup.points + (backup.points === 1 ? ' waypoint' : ' waypoints');
+        var button = textButton('project-history', 'Restore', function () {
+          // Two clicks, since the webview has no dependable confirm().
+          if (button.textContent === 'Restore') {
+            button.textContent = 'Confirm restore';
+            return;
+          }
+          button.disabled = true;
+          restoreVersion(path, backup.name).then(function (opened) {
+            if (!opened) button.disabled = false;
+          });
+        });
+        item.appendChild(label);
+        item.appendChild(button);
+        list.appendChild(item);
+      });
+    }).catch(function (error) {
+      window.northstarApp && window.northstarApp.message('The earlier versions could not be read: ' + error);
+    });
+  }
+
   function renderProjects() {
     var list = document.getElementById('projectsList');
-    if (!list) return;
+    if (!list || historyFor) return;
     list.textContent = '';
+    // A file opened from elsewhere has no row of its own below.
+    var outside = store.path && !store.projects.some(function (entry) {
+      return entry.path === store.path;
+    });
+    if (outside) {
+      list.appendChild(textButton('project-history', 'Earlier versions of the open file', function () {
+        showHistory(store.path, store.name || 'the open file');
+      }));
+    }
     if (!store.projects.length) {
       var empty = document.createElement('p');
       empty.className = 'projects-empty';
@@ -477,13 +579,20 @@
       row.addEventListener('click', function () {
         openById(entry.id);
       });
-      list.appendChild(row);
+      var item = document.createElement('div');
+      item.className = 'project-item';
+      item.appendChild(row);
+      item.appendChild(textButton('project-history', 'History', function () {
+        showHistory(entry.path, entry.name);
+      }));
+      list.appendChild(item);
     });
   }
 
   function openProjects() {
     var dialog = projectsDialog();
     if (!dialog) return;
+    historyFor = null;
     refreshProjects();
     if (!dialog.open) dialog.showModal();
   }
@@ -496,7 +605,9 @@
     choose: chooseProject,
     save: saveNow,
     saveCopy: saveCopy,
-    create: newProject
+    create: newProject,
+    history: showHistory,
+    restore: restoreVersion
   };
 
   /* ---------------------------------------------------------- the about box */
@@ -877,10 +988,11 @@
    * without a word on macOS, so the shell asks where to save and returns the
    * path, or null when the dialog was cancelled. */
   window.northstarNative = {
-    saveExport: function (name, contents) {
+    saveExport: function (name, contents, base64) {
       return invoke('export_save', {
         name: String(name),
-        contents: String(contents)
+        contents: String(contents),
+        base64: base64 === true
       });
     }
   };

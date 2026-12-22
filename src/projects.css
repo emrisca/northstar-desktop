@@ -177,3 +177,41 @@ html:not(.desktop-shell) .project-save {
   display: flex;
   gap: 8px;
 }
+
+/* A project, or one of its earlier versions, with its button beside it. */
+.project-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.project-item > .project-row {
+  flex: 1;
+  min-width: 0;
+}
+
+span.project-row {
+  cursor: default;
+  font: 500 11.5px Roboto, sans-serif;
+}
+
+.project-history {
+  flex-shrink: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--soft);
+  font: 600 11px Roboto, sans-serif;
+  cursor: pointer;
+}
+
+.projects-list > .project-history {
+  align-self: flex-start;
+}
+
+.project-history:hover {
+  color: var(--ink);
+  background: var(--panel2);
+}

@@ -77,9 +77,13 @@
     const fixed = epochs.filter(e => e.status === 1);
     if (!fixed.length) return null;
     const mean = key => fixed.reduce((sum, e) => sum + e[key], 0) / fixed.length;
+    // Average longitudes as offsets from the first, so a point on the
+    // antimeridian does not average to the far side of the world.
+    const wrap = degrees => ((degrees + 540) % 360) - 180;
+    const origin = fixed[0].lon;
     return {
       lat: mean('lat'),
-      lon: mean('lon'),
+      lon: wrap(origin + fixed.reduce((sum, e) => sum + wrap(e.lon - origin), 0) / fixed.length),
       height: mean('height'),
       epochCount: fixed.length,
       firstTow: fixed[0].tow,

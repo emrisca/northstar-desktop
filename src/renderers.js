@@ -11,7 +11,7 @@
 
   var RASTER = [
     'street', 'hot', 'eoxS2', 'aerial', 'naip', 'imagery', 'imageryClarity',
-    'topo', 'topoOpen', 'esriGray', 'esriDarkGray', 'esriNatgeo'
+    'topo', 'topoOpen', 'esriGray', 'esriDarkGray', 'esriNatgeo','inegiTopo'
   ];
   var VECTOR = [
     'openmaptiles', 'openTopoVector', 'positron', 'darkMatter',

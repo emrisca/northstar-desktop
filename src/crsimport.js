@@ -119,10 +119,9 @@
 
   function hasHeader(rows) {
     if (!rows.length) return false;
-    return rows[0].some(value => {
-      const text = cell(value);
-      return text !== '' && !isNumeric(text);
-    });
+    // A header names columns. A row holding a number or a degree sign is data,
+    // even when it also carries a point name.
+    return !rows[0].some(value => isNumeric(cell(value)) || /°|^[NSEW]?\s*-?\d+[\s:]+\d/i.test(cell(value)));
   }
 
   function columnCount(rows) {
@@ -248,11 +247,25 @@
     x.value = String(pair ? pair.x : guess(names, [/east/i, /^x\b/i, /^x/i, /lon/i], 0));
     y.value = String(pair ? pair.y : guess(names, [/north/i, /^y\b/i, /^y/i, /lat/i], Math.min(1, names.length - 1)));
     name.value = String(guess(names, [/name/i, /label/i, /station/i, /point/i, /id/i], -1));
+    if (!pending.header) guessHeaderless();
     // One column cannot be both axes. A table that arrives as a single column used to
     // land here with X and Y on the same index, and every row was then skipped.
     if (names.length > 1 && x.value === y.value) {
       y.value = String([...names.keys()].find(index => String(index) !== x.value));
     }
+  }
+
+  function guessHeaderless() {
+    const first = pending.rows[0];
+    const numeric = [...first.keys()].filter(index => isNumeric(cell(first[index])));
+    const decimal = numeric.filter(index => cell(first[index]).includes('.'));
+    const pair = decimal.length >= 2 ? decimal : numeric;
+    if (pair.length < 2) return;
+    const projected = window.northstarCRS && window.northstarCRS.isProjected(currentCrs());
+    $('#xyXColumn').value = String(pair[projected ? 0 : 1]);
+    $('#xyYColumn').value = String(pair[projected ? 1 : 0]);
+    const label = [...first.keys()].find(index => !numeric.includes(index));
+    $('#xyNameColumn').value = String(label === undefined ? -1 : label);
   }
 
   function currentCrs() {

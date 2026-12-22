@@ -2633,8 +2633,10 @@
   }
 
   function setBasePositionField(field, value) {
-    const numeric = Number(value);
-    if (!Number.isFinite(numeric)) return;
+    // Number('') is 0, which would put a cleared height on the ellipsoid.
+    const blank = String(value).trim() === '';
+    const numeric = blank ? NaN : Number(value);
+    if (!blank && !Number.isFinite(numeric)) return;
     const current = state.basePosition || {};
     state.basePosition = {
       ...current,
@@ -2643,7 +2645,8 @@
       height: field === 'height' ? numeric : Number(current.height),
       source: 'manual',
       label: 'Manual reference position',
-      frame: current.frame || state.baseFrame || '',
+      // Typed coordinates are not in the frame the old position carried.
+      frame: '',
       epoch: ''
     };
     state.baseFrame = '';
@@ -2671,6 +2674,15 @@
 
   function acceptResult() {
     if (!state.result || !state.result.accepted) return message('No fixed epochs to accept');
+    if (state.options.posMode === 'kinematic') {
+      return message('A kinematic track has no single position. Process it as a static point to accept a waypoint.');
+    }
+    const frame = (state.basePosition && state.basePosition.frame) || '';
+    // Two clicks, since the desktop webview has no dependable confirm().
+    if (/NAD ?83|ITRF|IGS/i.test(frame) && state.datumWarned !== state.result) {
+      state.datumWarned = state.result;
+      return message('This result is in ' + frame + ' and is stored without a datum shift, which can differ from WGS 84 by 1–2 m. Accept again to keep it.');
+    }
     const app = window.northstarApp;
     if (!app || !app.S) return message('The project is not ready');
     const accepted = state.result.accepted;

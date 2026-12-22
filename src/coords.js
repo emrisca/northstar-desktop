@@ -125,6 +125,7 @@
     const lower = -80 + bandIndex * 8;
     const upper = band === 'X' ? 84 : lower + 8;
     const hemisphere = hemisphereForBand(band);
+    const central = zone * 6 - 183;
     let fallback = null;
     for (let k = 0; k < 6; k++) {
       const northing = (baseRow + 20 * k) * 100000 + Number(digits.slice(precision)) * cell + cell / 2;
@@ -132,8 +133,9 @@
       if (hemisphere === 'S' && northing > 10000000) continue;
       const p = utmInverse(zone, hemisphere, easting, northing);
       if (!finite(p.lat) || !finite(p.lon)) continue;
+      if (Math.abs(((p.lon - central + 540) % 360) - 180) > 10 || Math.abs(p.lon) > 180) continue;
       if (p.lat >= lower && p.lat < upper) return { lat: p.lat, lon: p.lon };
-      if (!fallback) fallback = p;
+      if (!fallback && p.lat >= lower - 0.5 && p.lat < upper + 0.5) fallback = p;
     }
     return fallback;
   }
@@ -228,7 +230,7 @@
     let value = Math.abs(deg) + min / 60 + sec / 3600;
     if (group.hemi === 'S' || group.hemi === 'W') value = -value;
     else if (group.hemi === 'N' || group.hemi === 'E') value = Math.abs(value);
-    else if (deg < 0) value = -value;
+    else if (deg < 0 || Object.is(deg, -0)) value = -value;
     return value;
   }
 
@@ -345,7 +347,7 @@
       let deg = Math.floor(total);
       let min = Math.floor((total - deg) * 60);
       let sec = ((total - deg) * 60 - min) * 60;
-      if (sec >= 59.9995) { sec = 0; min += 1; }
+      if (sec >= 59.95) { sec = 0; min += 1; }
       if (min >= 60) { min = 0; deg += 1; }
       return deg + '°' + String(min).padStart(2, '0') + "'" + sec.toFixed(1) + '"' + hemi;
     }

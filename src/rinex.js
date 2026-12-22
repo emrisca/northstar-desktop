@@ -223,14 +223,13 @@
   }
 
   function splitFields(text, needed) {
-    const source = String(text || '');
-    if (source.length >= needed * 16) {
-      const fixed = [];
-      for (let index = 0; index < needed; index += 1) fixed.push(field16(source.slice(index * 16, index * 16 + 16)));
-      return fixed;
-    }
-    const tokens = source.trim() ? source.trim().split(/\s+/) : [];
-    const output = tokens.slice(0, needed).map(field16);
+    const source = String(text || '').padEnd(needed * 16);
+    const fixed = [];
+    for (let index = 0; index < needed; index += 1) fixed.push(source.slice(index * 16, index * 16 + 16));
+    // In real columns every slot is blank or has its value in the first 14,
+    // decimal point at column 10. Blank slots keep their place.
+    if (fixed.every(slot => !slot.trim() || /^[ -]*\d*\.\d{3}[ \d]{2}$/.test(slot) && slot[10] === '.')) return fixed.map(field16);
+    const output = String(text).trim().split(/\s+/).slice(0, needed).map(field16);
     while (output.length < needed) output.push(field16(''));
     return output;
   }
@@ -263,11 +262,15 @@
           const codes = header.sysObs[system] || header.obsTypes;
           const needed = Math.max(1, codes.length);
           const chunks = [first.slice(3)];
+          let used = 1;
           index += 1;
           while (chunks.join('').length < needed * 16) {
             const next = lines[index];
             if (next == null || next.startsWith('>') || /^[GRECJSI]\d{2}/.test(next)) break;
+            // Pad the previous piece so this one starts on a field boundary.
+            chunks[used - 1] = chunks[used - 1].padEnd(Math.ceil(chunks[used - 1].length / 16) * 16);
             chunks.push(next.startsWith('   ') ? next.slice(3) : next);
+            used += 1;
             index += 1;
           }
           const values = splitFields(chunks.join(''), needed);
@@ -323,7 +326,8 @@
           const chunks = [];
           for (let lineIndex = 0; lineIndex < observationLines; lineIndex += 1) {
             const observationLine = lines[index] || '';
-            chunks.push(lineIndex === 0 || observationLine.startsWith('   ') ? observationLine.slice(3) : observationLine);
+            // Each RINEX 2 line holds five 16-column fields from column 1.
+            chunks.push(observationLine.slice(0, 80).padEnd(80));
             index += 1;
           }
           const values = splitFields(chunks.join(''), types.length);

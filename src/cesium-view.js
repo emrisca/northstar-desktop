@@ -29,7 +29,7 @@
       credit: 'USGS The National Map'
     },
     imagery: {
-      url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+      url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}?blankTile=false',
       maximumLevel: 19,
       credit: 'Esri, Maxar, Earthstar Geographics'
     },
@@ -54,17 +54,17 @@
       credit: '© OpenStreetMap contributors, HOT'
     },
     esriGray: {
-      url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}',
+      url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}?blankTile=false',
       maximumLevel: 16,
       credit: 'Esri'
     },
     esriDarkGray: {
-      url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',
+      url: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}?blankTile=false',
       maximumLevel: 16,
       credit: 'Esri'
     },
     esriNatgeo: {
-      url: 'https://server.arcgisonline.com/ArcGIS/rest/services/NatGeo_World_Map/MapServer/tile/{z}/{y}/{x}',
+      url: 'https://server.arcgisonline.com/ArcGIS/rest/services/NatGeo_World_Map/MapServer/tile/{z}/{y}/{x}?blankTile=false',
       maximumLevel: 16,
       credit: 'National Geographic, Esri'
     },
@@ -98,6 +98,7 @@
   let pressPosition = null;
   let dragCandidate = null;
   let lastDataStamp = '';
+  const signatures = new WeakMap();
   let lastBaseLayer = '';
   let moveSaveTimer = 0;
   let startingView = false;
@@ -230,18 +231,68 @@
     });
   }
 
+  // Elevation from the open Terrain Tiles data set on AWS: no key, no account.
+  // Each Terrarium PNG encodes metres as R*256 + G + B/256 - 32768.
+  function openTerrain(Cesium) {
+    const size = 65;
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 256;
+    const context = canvas.getContext('2d', { willReadFrequently: true });
+    const provider = new Cesium.CustomHeightmapTerrainProvider({
+      width: size,
+      height: size,
+      tilingScheme: new Cesium.WebMercatorTilingScheme(),
+      credit: new Cesium.Credit('Elevation: Mapzen Terrain Tiles on AWS (USGS, SRTM and others)'),
+      callback: async (x, y, level) => {
+        const heights = new Float32Array(size * size);
+        // Tiles stop at level 15; closer views sample their part of that ancestor.
+        const deeper = Math.max(0, level - 15);
+        const span = 2 ** deeper;
+        const left = (x % span) / span;
+        const top = (y % span) / span;
+        try {
+          const response = await fetch(`https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${level - deeper}/${Math.floor(x / span)}/${Math.floor(y / span)}.png`);
+          if (!response.ok) throw new Error('no elevation tile');
+          const image = await createImageBitmap(await response.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+          context.drawImage(image, 0, 0);
+          const pixels = context.getImageData(0, 0, 256, 256).data;
+          for (let row = 0; row < size; row += 1) {
+            for (let column = 0; column < size; column += 1) {
+              const i = (Math.round((top + row / (size - 1) / span) * 255) * 256 + Math.round((left + column / (size - 1) / span) * 255)) * 4;
+              heights[row * size + column] = pixels[i] * 256 + pixels[i + 1] + pixels[i + 2] / 256 - 32768;
+            }
+          }
+        } catch (error) {
+          // A failed tile is filled from its parent; only the top tiles fall back to flat.
+          if (level > 0) throw error;
+        }
+        return heights;
+      }
+    });
+    return provider;
+  }
+
   async function applyTerrain() {
     if (!viewer) return;
     const Cesium = window.Cesium;
     const settings = app()?.settings || {};
     const token = String(settings.cesiumIonToken || '').trim();
-    const wanted = settings.cesiumTerrain === true && !!token;
+    const wanted = settings.cesiumTerrain === true;
 
     if (!wanted) {
       terrainActive = false;
       Cesium.Ion.defaultAccessToken = undefined;
       viewer.scene.terrainProvider = new Cesium.EllipsoidTerrainProvider();
       viewer.scene.screenSpaceCameraController.enableCollisionDetection = false;
+      viewer.scene.requestRender();
+      return;
+    }
+
+    if (!token) {
+      Cesium.Ion.defaultAccessToken = undefined;
+      viewer.scene.terrainProvider = openTerrain(Cesium);
+      terrainActive = true;
+      viewer.scene.screenSpaceCameraController.enableCollisionDetection = true;
       viewer.scene.requestRender();
       return;
     }
@@ -348,6 +399,7 @@
     clickHandler = new Cesium.ScreenSpaceEventHandler(viewer.scene.canvas);
     clickHandler.setInputAction((movement) => {
       pressPosition = movement.position;
+      releaseRotate();
       dragCandidate = beginPointDrag(movement.position);
       if (dragCandidate) viewer.scene.canvas.style.cursor = 'grabbing';
     }, Cesium.ScreenSpaceEventType.LEFT_DOWN);
@@ -370,6 +422,8 @@
       if (point) {
         const carto = Cesium.Cartographic.fromCartesian(point);
         app()?.updateGeoStatus?.(Cesium.Math.toDegrees(carto.latitude), Cesium.Math.toDegrees(carto.longitude));
+        app()?.mapHover?.(Cesium.Math.toDegrees(carto.latitude), Cesium.Math.toDegrees(carto.longitude),
+          { x: movement.endPosition.x, y: movement.endPosition.y });
       }
       // Show that waypoints can be grabbed without having to click one first.
       if (!dragCandidate) {
@@ -385,6 +439,24 @@
       if (viewer) viewer.scene.canvas.style.cursor = '';
     });
     clickHandler.setInputAction(() => saveCamera(), Cesium.ScreenSpaceEventType.RIGHT_CLICK);
+
+    let lastView = '';
+    viewer.scene.postRender.addEventListener(() => {
+      if (!active) return;
+      const camera = viewer.camera;
+      const view = [camera.positionWC, camera.directionWC, camera.upWC].map(String).join() + viewer.canvas.clientWidth;
+      if (view === lastView) return;
+      lastView = view;
+      const button = document.querySelector('#tiltBtn');
+      if (button) {
+        button.textContent = tiltDegrees() > 80 ? '3D' : '2D';
+        button.title = tiltDegrees() > 80 ? 'Switch to 3D view' : 'Switch to 2D view';
+        button.setAttribute('aria-label', button.title);
+      }
+      const needle = document.querySelector('#northNeedle');
+      if (needle) needle.style.transform = `rotate(${-Cesium.Math.toDegrees(camera.heading)}deg)`;
+      app()?.drawOverlay?.();
+    });
 
     viewer.camera.moveEnd.addEventListener(() => {
       if (!active) return;
@@ -547,7 +619,8 @@
   function endPointDrag() {
     const candidate = dragCandidate;
     dragCandidate = null;
-    releaseRotate();
+    // Rotation stays off until the next press: turning it back on now would let
+    // Cesium replay the drag as camera momentum.
     hideDragTip();
     if (!candidate) return false;
     if (candidate.frame) cancelAnimationFrame(candidate.frame);
@@ -570,61 +643,48 @@
     return true;
   }
 
+  // Every tool runs the 2D map's own click logic, with screen positions taken
+  // from the globe, so the two views cannot drift apart.
   function handleClick(position) {
     if (!viewer || !active) return;
     const S = app()?.S;
     if (!S) return;
-
-    // Measures are read-only decoration here. Never let a globe click reach the
-    // line, boundary or side-tag tools while the measure tool is active.
-    if (S.tool === 'measure') {
-      message('Measures show on the globe. Use a 2D basemap to draw a new one.');
-      return;
-    }
-
-    if (S.tool === 'point') {
-      addPointAt(position);
-      return;
-    }
-
-    const entityId = pickedId(position);
-    const pointId = entityId.startsWith('point:')
-      ? entityId.slice(6)
-      : (entityId ? '' : nearestPointId(position));
-
-    if (S.tool === 'line') {
-      if (!pointId) {
-        message('Click a waypoint to start or extend a line. Use Vector GL or Raster for freehand drawing.');
+    if (S.tool === 'select') {
+      // Measures are Cesium entities here, so picking is the reliable hit test.
+      const entityId = pickedId(position);
+      if (entityId.startsWith('measure')) {
+        app()?.select?.(entityId.split(':')[1]);
         return;
       }
-      app()?.linePick?.(pointId);
-      return;
     }
-
-    if (pointId) {
-      app()?.select?.(pointId);
-      return;
-    }
-    if (entityId.startsWith('line-fill:') || entityId.startsWith('line:')) {
-      app()?.select?.(entityId.replace(/^line-fill:/, '').replace(/^line:/, ''));
-      return;
-    }
-    if (entityId.startsWith('measure:')) {
-      app()?.select?.(entityId.slice(8));
-      return;
-    }
-    if (S.tool === 'select') app()?.select?.(null);
+    const place = unproject(position.x, position.y);
+    if (place) app()?.mapClick?.(place.lat, place.lon, { x: position.x, y: position.y });
   }
 
-  function addPointAt(position) {
+  function surfaceHeight(lat, lon) {
+    if (!terrainActive) return 0;
+    const height = viewer.scene.globe.getHeight(window.Cesium.Cartographic.fromDegrees(lon, lat));
+    return Number.isFinite(height) ? height : 0;
+  }
+
+  /** Screen position of a coordinate; far off screen when it is behind the globe. */
+  function project(lat, lon) {
+    const hidden = { x: -1e7, y: -1e7 };
+    if (!viewer) return hidden;
     const Cesium = window.Cesium;
-    const picked = pickGround(position);
-    if (!picked) return;
+    const world = Cesium.Cartesian3.fromDegrees(+lon, +lat, surfaceHeight(+lat, +lon));
+    const toCamera = Cesium.Cartesian3.subtract(viewer.camera.positionWC, world, new Cesium.Cartesian3());
+    if (Cesium.Cartesian3.dot(toCamera, world) <= 0) return hidden;
+    const screen = Cesium.SceneTransforms.worldToWindowCoordinates(viewer.scene, world);
+    return screen ? { x: screen.x, y: screen.y } : hidden;
+  }
+
+  function unproject(x, y) {
+    const Cesium = window.Cesium;
+    const picked = pickGround(new Cesium.Cartesian2(x, y));
+    if (!picked) return null;
     const carto = Cesium.Cartographic.fromCartesian(picked);
-    app()?.add?.({
-      lat: Cesium.Math.toDegrees(carto.latitude),
-      lon: Cesium.Math.toDegrees(carto.longitude)
-    });
+    return { lat: Cesium.Math.toDegrees(carto.latitude), lon: Cesium.Math.toDegrees(carto.longitude) };
   }
 
   function saveCamera() {
@@ -663,6 +723,23 @@
     return window.Cesium.Color.fromCssColorString(value || fallback) || window.Cesium.Color.fromCssColorString(fallback);
   }
 
+  // Entities that have not changed are left alone, and changed lines and fills are
+  // built in the same frame. Cesium's static geometry is built in the background,
+  // so replacing it made a parcel blink on every click and drag step.
+  function put(seen, spec) {
+    seen.add(spec.id);
+    const signature = JSON.stringify([terrainActive, spec]);
+    const existing = dataSource.entities.getById(spec.id);
+    if (existing && signatures.get(existing) === signature) return;
+    if (existing) dataSource.entities.remove(existing);
+    const Cesium = window.Cesium;
+    const now = (value) => new Cesium.CallbackProperty(() => value, false);
+    const live = { ...spec };
+    if (live.polyline) live.polyline = { ...live.polyline, positions: now(live.polyline.positions) };
+    if (live.polygon) live.polygon = { ...live.polygon, hierarchy: now(live.polygon.hierarchy) };
+    signatures.set(dataSource.entities.add(live), signature);
+  }
+
   function renderProject() {
     if (!viewer || !dataSource) return;
     const Cesium = window.Cesium;
@@ -686,22 +763,24 @@
       S.hidden?.points === true,
       S.hidden?.boundary === true,
       app()?.settings?.pointSize,
-      app()?.settings?.pointColor
+      app()?.settings?.pointColor,
+      terrainActive
     ]);
     if (stamp === lastDataStamp) return;
     lastDataStamp = stamp;
-    dataSource.entities.removeAll();
+    const seen = new Set();
 
     if (S.hidden?.points !== true) {
       S.points.forEach((point) => {
         if (!Number.isFinite(+point.lat) || !Number.isFinite(+point.lon)) return;
         const selected = S.selected === point.id;
         const image = symbolImage(point, selected);
-        dataSource.entities.add({
+        put(seen, {
           id: 'point:' + point.id,
           position: Cesium.Cartesian3.fromDegrees(+point.lon, +point.lat),
           billboard: {
             image,
+            heightReference: terrainActive ? Cesium.HeightReference.CLAMP_TO_GROUND : Cesium.HeightReference.NONE,
             width: markerSize(selected),
             height: markerSize(selected),
             verticalOrigin: point.symbol === 'pin' ? Cesium.VerticalOrigin.BOTTOM : Cesium.VerticalOrigin.CENTER,
@@ -737,24 +816,25 @@
         const color = colorFor(line.color, '#21a67a');
 
         if (line.closed && positions.length >= 3) {
-          dataSource.entities.add({
+          put(seen, {
             id: 'line-fill:' + line.id,
             polygon: {
               hierarchy: new Cesium.PolygonHierarchy(positions),
               material: color.withAlpha(selected ? 0.28 : 0.16),
               outline: false,
-              height: 0
+              height: terrainActive ? undefined : 0
             }
           });
         }
 
-        dataSource.entities.add({
+        put(seen, {
           id: 'line:' + line.id,
           polyline: {
             positions: line.closed ? positions.concat([positions[0]]) : positions,
             width: selected ? 5 : 2.5,
             material: color,
-            arcType: Cesium.ArcType.GEODESIC
+            arcType: Cesium.ArcType.GEODESIC,
+          clampToGround: terrainActive
           }
         });
       });
@@ -777,17 +857,18 @@
       const text = measureLabelOf ? measureLabelOf(measure) : '';
       const startPosition = Cesium.Cartesian3.fromDegrees(+start.lon, +start.lat);
       const endPosition = Cesium.Cartesian3.fromDegrees(+end.lon, +end.lat);
-      dataSource.entities.add({
+      put(seen, {
         id: 'measure:' + measure.id,
         polyline: {
           positions: [startPosition, endPosition],
           width: selected ? 5 : 2.5,
           material: new Cesium.PolylineDashMaterialProperty({ color: measureAmber, dashLength: 18 }),
-          arcType: Cesium.ArcType.GEODESIC
+          arcType: Cesium.ArcType.GEODESIC,
+          clampToGround: terrainActive
         }
       });
       [startPosition, endPosition].forEach((position, index) => {
-        dataSource.entities.add({
+        put(seen, {
           id: 'measure-end:' + measure.id + ':' + index,
           position,
           point: {
@@ -800,7 +881,7 @@
         });
       });
       if (text) {
-        dataSource.entities.add({
+        put(seen, {
           id: 'measure-label:' + measure.id,
           position: Cesium.Cartesian3.fromDegrees((+start.lon + +end.lon) / 2, (+start.lat + +end.lat) / 2),
           label: {
@@ -826,18 +907,22 @@
       const a = S.points.find((point) => point.id === from);
       const b = S.points.find((point) => point.id === to);
       if (a && b) {
-        dataSource.entities.add({
+        put(seen, {
           id: 'measurement-segment',
           polyline: {
             positions: Cesium.Cartesian3.fromDegreesArray([+a.lon, +a.lat, +b.lon, +b.lat]),
             width: 5,
             material: Cesium.Color.fromCssColorString('#f47752'),
-            arcType: Cesium.ArcType.GEODESIC
+            arcType: Cesium.ArcType.GEODESIC,
+          clampToGround: terrainActive
           }
         });
       }
     }
 
+    dataSource.entities.values.slice().forEach((entity) => {
+      if (!seen.has(entity.id)) dataSource.entities.remove(entity);
+    });
     viewer.scene.requestRender();
   }
 
@@ -901,8 +986,53 @@
     fitPoints(app()?.S?.points || []);
   }
 
+  const tiltDegrees = () => (viewer ? Math.round(-window.Cesium.Math.toDegrees(viewer.camera.pitch)) : 90);
+
+  /** Where the middle of the screen meets the ground, and how far away that is. */
+  function lookingAt() {
+    const canvas = viewer.scene.canvas;
+    const target = pickGround(new window.Cesium.Cartesian2(canvas.clientWidth / 2, canvas.clientHeight / 2));
+    return target && { target, range: window.Cesium.Cartesian3.distance(viewer.camera.positionWC, target) };
+  }
+
+  // Switches between overhead (2D) and an angled view (3D), turning about whatever
+  // is in the middle of the screen. The button names the view it will switch to.
+  function tilt() {
+    if (!active || !viewer) return;
+    const view = lookingAt();
+    if (!view) return;
+    const Cesium = window.Cesium;
+    const current = tiltDegrees();
+    const next = current > 80 ? 55 : 90;
+    viewer.camera.flyToBoundingSphere(new Cesium.BoundingSphere(view.target, 0), {
+      offset: new Cesium.HeadingPitchRange(viewer.camera.heading, Cesium.Math.toRadians(-next), view.range),
+      duration: 0.6
+    });
+    message(next === 90 ? '2D view' : '3D view · hold Ctrl and drag to turn');
+  }
+
+  // Turns back to north about the middle of the screen, keeping the tilt and distance.
+  function resetNorth() {
+    if (!active || !viewer) return;
+    const view = lookingAt();
+    if (!view) return;
+    const Cesium = window.Cesium;
+    viewer.camera.flyToBoundingSphere(new Cesium.BoundingSphere(view.target, 0), {
+      offset: new Cesium.HeadingPitchRange(0, viewer.camera.pitch, view.range),
+      duration: 0.5
+    });
+    message('Facing north');
+  }
+
   function zoom(delta) {
     if (!viewer) return;
+    // At an angle, move along the line of sight so the tilt is kept.
+    const view = tiltDegrees() < 85 && lookingAt();
+    if (view) {
+      viewer.camera.zoomIn(view.range * (1 - 2 ** -delta));
+      viewer.scene.requestRender();
+      return;
+    }
     const center = cameraCenter();
     if (!center) return;
     const next = Math.max(3, Math.min(20, cameraZoom() + delta));
@@ -994,7 +1124,11 @@
     focus,
     fit,
     fitPoints,
+    project,
+    unproject,
     zoom,
+    tilt,
+    resetNorth,
     getZoom: cameraZoom,
     viewer: () => viewer
   };

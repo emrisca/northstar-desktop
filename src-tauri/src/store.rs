@@ -17,11 +17,14 @@
 
 use serde::Serialize;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::collections::HashSet;
 use std::fmt;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process;
+use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The marker the web build writes and reads.
@@ -32,6 +35,23 @@ pub const PROJECT_VERSION: u64 = 2;
 
 /// The settings file version. Rising this is the migration hook.
 pub const SETTINGS_VERSION: u64 = 1;
+
+/// Earlier versions kept for each project file.
+pub const BACKUPS_KEPT: usize = 20;
+
+/// Autosave fires after every edit, so a burst of them keeps one version.
+const BACKUP_EVERY_MILLIS: u64 = 5 * 60 * 1000;
+
+/// An earlier version of one project file.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Backup {
+    pub name: String,
+    /// When it was set aside, in milliseconds since 1970.
+    pub taken: u64,
+    pub bytes: u64,
+    pub points: usize,
+}
 
 /// A project file's identity, for the recent list.
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -75,11 +95,32 @@ pub type Result<T> = std::result::Result<T, StoreError>;
 /// The app's data folder: projects beside a settings file.
 pub struct Store {
     root: PathBuf,
+    /// How a deleted project leaves. A field so tests never touch the real Trash.
+    trash: fn(&Path) -> std::result::Result<(), String>,
+    /// Files whose state from before this run's first save is already kept.
+    backed_up: Mutex<HashSet<PathBuf>>,
+}
+
+fn system_trash(path: &Path) -> std::result::Result<(), String> {
+    #[allow(unused_mut)]
+    let mut context = trash::TrashContext::default();
+    // The default asks Finder by AppleScript, which needs the person to grant
+    // automation access first.
+    #[cfg(target_os = "macos")]
+    {
+        use trash::macos::{DeleteMethod, TrashContextExtMacos};
+        context.set_delete_method(DeleteMethod::NsFileManager);
+    }
+    context.delete(path).map_err(|error| error.to_string())
 }
 
 impl Store {
     pub fn open(root: PathBuf) -> Result<Self> {
-        let store = Store { root };
+        let store = Store {
+            root,
+            trash: system_trash,
+            backed_up: Mutex::default(),
+        };
         fs::create_dir_all(store.projects_dir())?;
         Ok(store)
     }
@@ -163,7 +204,9 @@ impl Store {
             Some(path) => path.to_path_buf(),
             None => self.path_for_name(&project_name(&document)),
         };
-        write_atomic(&path, &serialize(&document))?;
+        let bytes = serialize(&document);
+        self.back_up_before(&path, &bytes);
+        write_atomic(&path, &bytes)?;
         self.stamp_newest(&path);
         self.entry_for(&path)
     }
@@ -173,7 +216,9 @@ impl Store {
             return Err(StoreError::Format("a project file ends in .json".into()));
         }
         let document = migrate(document.clone())?;
-        write_atomic(path, &serialize(&document))?;
+        let bytes = serialize(&document);
+        self.back_up_before(path, &bytes);
+        write_atomic(path, &bytes)?;
         self.entry_for(path)
     }
 
@@ -210,8 +255,99 @@ impl Store {
 
     pub fn delete(&self, id: &str) -> Result<()> {
         let path = self.project_path(id)?;
-        fs::remove_file(path)?;
+        (self.trash)(&path).map_err(|why| {
+            StoreError::Io(io::Error::other(format!("could not move to the Trash: {why}")))
+        })
+    }
+
+    /// Where one project file's versions live. Named for the whole path, since
+    /// two files in different folders may share a name.
+    fn backups_dir(&self, path: &Path) -> PathBuf {
+        let digest = Sha256::digest(path.as_os_str().as_encoded_bytes());
+        let hash: String = digest[..8].iter().map(|byte| format!("{byte:02x}")).collect();
+        self.root
+            .join("backups")
+            .join(format!("{}-{hash}", slug(&file_stem(path))))
+    }
+
+    /// Keep the file a save is about to replace. A failure is reported and the
+    /// save goes ahead: refusing it would lose the newer work instead.
+    fn back_up_before(&self, path: &Path, next: &[u8]) {
+        if let Err(error) = self.back_up(path, Some(next), now_millis()) {
+            eprintln!("no backup of {}: {error}", path.display());
+        }
+    }
+
+    /// Copy the file as it is now into its backups folder. With `next`, the
+    /// bytes about to be written, this is an automatic backup and is rationed;
+    /// without, it always happens unless that version is already the newest.
+    fn back_up(&self, path: &Path, next: Option<&[u8]>, now: u64) -> io::Result<()> {
+        let current = match fs::read(path) {
+            Ok(current) => current,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        if next == Some(current.as_slice()) {
+            return Ok(());
+        }
+        let directory = self.backups_dir(path);
+        let mut kept = backup_stamps(&directory);
+        let mut backed_up = self.backed_up.lock().unwrap();
+        if let Some(&newest) = kept.last() {
+            let recent = now.saturating_sub(newest) < BACKUP_EVERY_MILLIS;
+            if next.is_some() && recent && backed_up.contains(path) {
+                return Ok(());
+            }
+            if fs::read(backup_file(&directory, newest)).ok().as_ref() == Some(&current) {
+                backed_up.insert(path.to_path_buf());
+                return Ok(());
+            }
+        }
+        // Always after the newest, so a clock set back cannot reorder them or
+        // make this copy the first one pruned.
+        let stamp = kept.last().map_or(now, |&newest| now.max(newest + 1));
+        write_atomic(&backup_file(&directory, stamp), &current)?;
+        backed_up.insert(path.to_path_buf());
+        kept.push(stamp);
+        let extra = kept.len().saturating_sub(BACKUPS_KEPT);
+        for &old in &kept[..extra] {
+            let _ = fs::remove_file(backup_file(&directory, old));
+        }
         Ok(())
+    }
+
+    /// The versions kept for a project file, newest first.
+    pub fn backups(&self, path: &Path) -> Vec<Backup> {
+        let directory = self.backups_dir(path);
+        backup_stamps(&directory)
+            .into_iter()
+            .rev()
+            .filter_map(|taken| {
+                let file = backup_file(&directory, taken);
+                let text = fs::read_to_string(&file).ok()?;
+                let points = parse_document(&text).ok()?.get("points")?.as_array()?.len();
+                Some(Backup {
+                    name: taken.to_string(),
+                    taken,
+                    bytes: text.len() as u64,
+                    points,
+                })
+            })
+            .collect()
+    }
+
+    /// Put a kept version back, after keeping the file it replaces. Returns the
+    /// restored text.
+    pub fn restore(&self, path: &Path, name: &str) -> Result<String> {
+        let taken: u64 = name
+            .parse()
+            .map_err(|_| StoreError::Escape(name.to_string()))?;
+        // Read first: keeping the current file may prune this very version.
+        let text = self.read_any(&backup_file(&self.backups_dir(path), taken))?;
+        self.back_up(path, None, now_millis())?;
+        write_atomic(path, text.as_bytes())?;
+        self.stamp_newest(path);
+        Ok(text)
     }
 
     /// An unused file name from the project's own name. Never an existing file:
@@ -414,6 +550,29 @@ pub fn slug(name: &str) -> String {
     } else {
         out.chars().take(64).collect()
     }
+}
+
+fn backup_file(directory: &Path, taken: u64) -> PathBuf {
+    directory.join(format!("{taken}.json"))
+}
+
+/// The times of the versions in a backups folder, oldest first.
+fn backup_stamps(directory: &Path) -> Vec<u64> {
+    let mut stamps: Vec<u64> = fs::read_dir(directory)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| entry.file_name().to_str()?.strip_suffix(".json")?.parse().ok())
+        .collect();
+    stamps.sort_unstable();
+    stamps
+}
+
+fn now_millis() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|since| since.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 fn modified_millis(meta: &fs::Metadata) -> u64 {
@@ -667,5 +826,122 @@ mod tests {
         assert_eq!(slug("  Hilltop lot!  "), "hilltop-lot");
         assert_eq!(slug("..."), "survey");
         assert_eq!(slug("Café Lot 4"), "café-lot-4");
+    }
+
+    fn named(name: &str) -> Value {
+        let mut project = web_project();
+        project["workspaceName"] = json!(name);
+        project
+    }
+
+    fn save_over(store: &Store, path: &str, name: &str) {
+        store.save(Some(Path::new(path)), &named(name)).unwrap();
+    }
+
+    fn kept_names(store: &Store, path: &Path) -> Vec<String> {
+        store
+            .backups(path)
+            .iter()
+            .map(|backup| {
+                let file = backup_file(&store.backups_dir(path), backup.taken);
+                let text = fs::read_to_string(file).unwrap();
+                project_name(&parse_document(&text).unwrap())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_burst_of_saves_keeps_the_version_from_before_the_first() {
+        let fixture = Fixture::new("burst");
+        let first = fixture.store().save(None, &named("One")).unwrap();
+        let path = Path::new(&first.path);
+        // A later run of the app.
+        let store = fixture.store();
+        assert!(store.backups(path).is_empty());
+        for name in ["Two", "Three", "Four"] {
+            save_over(&store, &first.path, name);
+        }
+        assert_eq!(kept_names(&store, path), ["One"]);
+        // Another run keeps what it found, however recent the last backup.
+        let next = fixture.store();
+        save_over(&next, &first.path, "Five");
+        assert_eq!(kept_names(&next, path), ["Four", "One"]);
+    }
+
+    #[test]
+    fn another_version_is_kept_once_the_interval_has_passed() {
+        let fixture = Fixture::new("interval");
+        let store = fixture.store();
+        let first = store.save(None, &named("One")).unwrap();
+        let path = Path::new(&first.path);
+        save_over(&store, &first.path, "Two");
+        let taken = store.backups(path)[0].taken;
+        store.back_up(path, Some(b"next"), taken + BACKUP_EVERY_MILLIS - 1).unwrap();
+        assert_eq!(store.backups(path).len(), 1);
+        store.back_up(path, Some(b"next"), taken + BACKUP_EVERY_MILLIS).unwrap();
+        assert_eq!(kept_names(&store, path), ["Two", "One"]);
+    }
+
+    #[test]
+    fn only_the_newest_versions_are_kept() {
+        let fixture = Fixture::new("prune");
+        let store = fixture.store();
+        let path = fixture.root.join("lot.northstar");
+        for n in 0..25u64 {
+            fs::write(&path, format!(r#"{{"workspaceName":"v{n}","points":[]}}"#)).unwrap();
+            store.back_up(&path, None, 1_000 + n).unwrap();
+        }
+        let names = kept_names(&store, &path);
+        assert_eq!(names.len(), BACKUPS_KEPT);
+        assert_eq!(names.first().unwrap(), "v24");
+        assert_eq!(names.last().unwrap(), "v5");
+    }
+
+    #[test]
+    fn restoring_keeps_the_file_it_replaces() {
+        let fixture = Fixture::new("restore");
+        let store = fixture.store();
+        let first = store.save(None, &named("One")).unwrap();
+        let path = Path::new(&first.path);
+        let original = fs::read_to_string(path).unwrap();
+        save_over(&store, &first.path, "Two");
+        // Inside the interval, so only the restore itself can keep this one.
+        save_over(&store, &first.path, "Three");
+        let name = store.backups(path)[0].name.clone();
+        assert_eq!(store.restore(path, &name).unwrap(), original);
+        assert_eq!(fs::read_to_string(path).unwrap(), original);
+        assert_eq!(kept_names(&store, path), ["Three", "One"]);
+        assert!(store.restore(path, "../settings").is_err());
+        assert!(store.restore(path, "7").is_err());
+    }
+
+    #[test]
+    fn files_sharing_a_name_keep_separate_versions() {
+        let fixture = Fixture::new("apart");
+        let store = fixture.store();
+        assert_ne!(
+            store.backups_dir(&fixture.root.join("a/lot.northstar")),
+            store.backups_dir(&fixture.root.join("b/lot.northstar"))
+        );
+    }
+
+    #[test]
+    fn delete_hands_the_file_to_the_trash() {
+        fn fake(path: &Path) -> std::result::Result<(), String> {
+            fs::rename(path, path.with_extension("trashed")).map_err(|e| e.to_string())
+        }
+        fn broken(_: &Path) -> std::result::Result<(), String> {
+            Err("no trash here".into())
+        }
+        let fixture = Fixture::new("trash");
+        let mut store = fixture.store();
+        let entry = store.save(None, &web_project()).unwrap();
+        store.trash = broken;
+        assert!(store.delete(&entry.id).is_err());
+        assert!(Path::new(&entry.path).exists(), "a failed trash removed the file");
+        store.trash = fake;
+        store.delete(&entry.id).unwrap();
+        assert!(Path::new(&entry.path).with_extension("trashed").exists());
+        assert!(store.list().is_empty());
     }
 }

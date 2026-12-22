@@ -104,3 +104,37 @@ test('closing writes the pending edit, then quits', async () => {
   assert.equal(page.calls.find(([c]) => c === 'project_save')[1].document.workspaceName, 'Edited');
   assert.ok(order.indexOf('project_save') < order.indexOf('app_quit'));
 });
+
+const restored = () => ({ path: BOOT.projectPath, text: '{"workspaceName":"Earlier","points":[]}' });
+
+test('restoring the open project saves it first, then shows the old version', async () => {
+  const page = load({ answers: { project_restore: restored } });
+  await page.window.northstarFiles.restore(BOOT.projectPath, '123');
+  const order = names(page);
+  assert.ok(order.indexOf('project_save') > -1);
+  assert.ok(order.indexOf('project_save') < order.indexOf('project_restore'));
+  assert.equal(stored(page).workspaceName, 'Earlier');
+  assert.equal(page.reloads, 1);
+});
+
+test('nothing is restored when the current version cannot be saved', async () => {
+  const page = load({ answers: {
+    project_save: () => { throw new Error('disk full'); },
+    project_restore: restored
+  } });
+  await page.window.northstarFiles.restore(BOOT.projectPath, '123');
+  assert.ok(!names(page).includes('project_restore'));
+  assert.equal(page.reloads, 0);
+});
+
+test('an edit made while a restore runs does not overwrite it', async () => {
+  let page;
+  page = load({ answers: { project_restore: () => {
+    page.window.localStorage.setItem(KEY, JSON.stringify({ workspaceName: 'Late', points: [] }));
+    return restored();
+  } } });
+  await page.window.northstarFiles.restore(BOOT.projectPath, '123');
+  await new Promise(done => setTimeout(done, 500));
+  assert.equal(names(page).filter(name => name === 'project_save').length, 1);
+  assert.equal(stored(page).workspaceName, 'Earlier');
+});

@@ -45,7 +45,7 @@ Every behaviour in the web build, grouped by where the person meets it. The file
 
 ## 5. Ground values and terrain
 
-- Ground reduction with the R/(R+h) distance factor and its square for area, applied to new measurements and to the selected parcel summary, with a per-measurement override. `app.js`
+- Ground values with the (R+h)/R distance factor and its square for area, applied to new measurements and to the selected parcel summary, with a per-measurement override. `app.js`
 - Project height in feet or metres, with a button that copies the selected line's terrain mean into it. `app.js`
 - Terrain profile for a selected line, parcel or side: sampled from USGS 3DEP, drawn as a chart with low, high, gain and loss figures in the current length unit, sample spacing, and a note about the source cell size. `terrain.js`, `app.js`
 

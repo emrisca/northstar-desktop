@@ -1,5 +1,7 @@
 (()=>{
 const ESRI='https://server.arcgisonline.com/ArcGIS/rest/services/';
+  // Central Mexico City at zoom 13.
+  const inegiThumb=layer=>'https://gaiamapas.inegi.org.mx/mdmCache/service/wms?SERVICE=WMS&REQUEST=GetMap&VERSION=1.1.1&STYLES=&SRS=EPSG:900913&WIDTH=256&HEIGHT=256&FORMAT=image/jpeg&LAYERS='+layer+'&BBOX=-11036817,2201720,-11031925,2206612';
 const arcTile=(svc)=>ESRI+svc+'/MapServer/tile/12/1582/654';
 const GROUPS=[
  {name:'Street & vector',items:[
@@ -26,6 +28,9 @@ const GROUPS=[
   {id:'esriDarkGray',name:'Esri Dark Gray',desc:'Dark canvas map',icon:'draw',img:arcTile('Canvas/World_Dark_Gray_Base')},
   {id:'esriNatgeo',name:'NatGeo World Map',desc:'National Geographic style',icon:'map',img:arcTile('NatGeo_World_Map')}
  ]},
+ {name:'Mexico (INEGI)',items:[
+   {id:'inegiTopo',name:'INEGI topographic',desc:'Official map, Spanish labels · 2D only',icon:'map',img:inegiThumb('MapaBaseTopograficov61_sinsombreado')}
+ ]},
  {name:'Historical',items:[
   {id:'openHistoricalMap',name:'OpenHistoricalMap',desc:'Historic places & borders, by year',icon:'history',previewStyle:'https://www.openhistoricalmap.org/map-styles/main/main.json'},
   {id:'ohmWoodblock',name:'Woodblock',desc:'Woodblock-print map style, by year',icon:'brush',previewStyle:'https://www.openhistoricalmap.org/map-styles/woodblock/woodblock.json'},
@@ -50,6 +55,6 @@ build();
 try{window.northstarApp&&window.northstarApp.syncMapPicker&&window.northstarApp.syncMapPicker()}catch{}
 button.addEventListener('click',e=>{e.stopImmediatePropagation();panel.hidden?open():close()},true);
 document.querySelector('#mapStyleClose').onclick=close;
-panel.addEventListener('click',e=>{const b=e.target.closest('[data-map-style]');if(!b)return;const A=window.northstarApp;const style=b.dataset.mapStyle;const S=A.S;const globe0=!!(window.northstarCesium&&S.renderer==='globe');const globe=globe0&&(!window.northstarCesium.supportsLayer||window.northstarCesium.supportsLayer(style));if(globe0&&!globe){S.renderer='vector';try{if(window.northstarCesium.isActive())window.northstarCesium.deactivate()}catch{}A.message&&A.message('This map needs the 2D engine · switched automatically')}const next=globe?window.northstarCesium.globeLayerFor(style):style;S.layer=next;S.mapStyle='street';S.hidden.base=false;A.save();A.draw();if(globe){window.northstarCesium.setBasemap(next);A.syncMapPicker()}else A.refreshBaseLayer();document.querySelectorAll('#mapStylePanel .map-choice').forEach(n=>n.classList.toggle('selected',n.dataset.mapStyle===next));close()});
+panel.addEventListener('click',e=>{const b=e.target.closest('[data-map-style]');if(!b)return;const A=window.northstarApp;const style=b.dataset.mapStyle;const S=A.S;const globe0=!!(window.northstarCesium&&S.renderer==='globe');const globe=globe0&&(!window.northstarCesium.supportsLayer||window.northstarCesium.supportsLayer(style));if(globe0&&!globe){S.renderer='vector';try{if(window.northstarCesium.isActive())window.northstarCesium.deactivate()}catch{}A.message&&A.message('This map needs the 2D engine · switched automatically')}const next=globe?window.northstarCesium.globeLayerFor(style):style;S.layer=next;S.mapStyle='street';S.hidden.base=false;A.save();A.draw();if(globe){window.northstarCesium.setBasemap(next);A.syncMapPicker()}else{A.refreshBaseLayer();A.syncMapPicker()}document.querySelectorAll('#mapStylePanel .map-choice').forEach(n=>n.classList.toggle('selected',n.dataset.mapStyle===next));close()});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!panel.hidden)close()});
 })();

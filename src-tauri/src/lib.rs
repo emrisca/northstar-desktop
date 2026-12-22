@@ -30,7 +30,7 @@ use serde_json::{json, Value};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use store::{Entry, Store};
+use store::{Backup, Entry, Store};
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 use update::{update_check, update_install, update_install_release, update_releases, update_state};
 
@@ -367,6 +367,29 @@ fn project_delete(app: tauri::State<Files>, id: String) -> Result<Vec<Entry>, St
     Ok(app.store.list())
 }
 
+#[tauri::command]
+fn project_backups(app: tauri::State<Files>, path: String) -> Vec<Backup> {
+    app.store.backups(Path::new(&path))
+}
+
+/// Put an earlier version back and make that file the open one.
+#[tauri::command]
+fn project_restore(
+    app: tauri::State<Files>,
+    handle: tauri::AppHandle,
+    path: String,
+    backup: String,
+) -> Result<Opened, String> {
+    let file = PathBuf::from(&path);
+    let text = app
+        .store
+        .restore(&file, &backup)
+        .map_err(|error| format!("{path}: {error}"))?;
+    app.set_open(Some(file));
+    logging::note(&handle, "project", &format!("restored {path} from {backup}"));
+    Ok(Opened { path, text })
+}
+
 /// Tell the file manager where a project lives, which is what "Show in Finder"
 /// means on each platform.
 #[tauri::command]
@@ -600,9 +623,12 @@ async fn export_save(
     app: tauri::AppHandle,
     name: String,
     contents: String,
+    base64: Option<bool>,
 ) -> Result<Option<String>, String> {
     use tauri_plugin_dialog::DialogExt;
 
+    // Images cross the bridge as base64; decode before asking where to save.
+    let bytes = export_bytes(contents, base64.unwrap_or(false))?;
     let (answer, wait) = std::sync::mpsc::channel();
     app.dialog()
         .file()
@@ -618,9 +644,19 @@ async fn export_save(
         .into_path()
         .map_err(|error| format!("that file cannot be written: {error}"))?;
     let path = keep_export_extension(path, &name);
-    std::fs::write(&path, contents.as_bytes())
+    std::fs::write(&path, &bytes)
         .map_err(|error| format!("{}: {error}", path.display()))?;
     Ok(Some(path.display().to_string()))
+}
+
+fn export_bytes(contents: String, base64: bool) -> Result<Vec<u8>, String> {
+    use base64::Engine;
+    if !base64 {
+        return Ok(contents.into_bytes());
+    }
+    base64::engine::general_purpose::STANDARD
+        .decode(contents)
+        .map_err(|error| format!("the image could not be read: {error}"))
 }
 
 /// The panel drops the proposed extension when the name is typed over, so an
@@ -757,6 +793,8 @@ pub fn run() {
             project_save,
             project_save_as,
             project_delete,
+            project_backups,
+            project_restore,
             project_reveal,
             project_folder,
             project_forget,
@@ -847,6 +885,13 @@ mod tests {
         assert_eq!(kept("/tmp/nscad-points.dxf", "project.dxf"), "/tmp/nscad-points.dxf");
         assert_eq!(kept("/tmp/parcel.v2/name", "project.dxf"), "/tmp/parcel.v2/name.dxf");
         assert_eq!(kept("/tmp/name", "northstar-export"), "/tmp/name");
+    }
+
+    #[test]
+    fn export_bytes_decodes_only_what_is_marked_base64() {
+        assert_eq!(export_bytes("aGk=".into(), true).unwrap(), b"hi");
+        assert_eq!(export_bytes("aGk=".into(), false).unwrap(), b"aGk=");
+        assert!(export_bytes("not base64!".into(), true).is_err());
     }
 
     #[test]

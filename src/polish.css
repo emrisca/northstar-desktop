@@ -1,0 +1,31 @@
+/* Finishing touches. Loaded last; nothing here moves a control. */
+
+/* Waypoint list: room to breathe in both themes. */
+#waypointContent .waypoint-item{padding:9px 14px 11px;gap:6px}
+#waypointContent .waypoint-item-coords label{gap:4px}
+
+/* Dropdowns and text areas in dialogs match the text fields. */
+#offsetDialog .field-row{align-items:end}
+#planDialog label:not(.settings-check){display:flex;flex-direction:column;gap:4px}
+#offsetDialog label{display:block}
+#offsetDialog label>select,#offsetDialog label>input{display:block;margin-top:4px}
+#offsetDialog select,#offsetDialog input,#planDialog select,#planDialog textarea{box-sizing:border-box;width:100%;min-height:34px;margin:0;padding:7px 10px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--ink);font:inherit}
+#planDialog textarea{resize:vertical}
+
+/* Long basemap names fit. */
+.map-picker-button{width:232px}
+body.globe-engine .map-picker-button{width:205px}
+
+/* Feedback on hover, press and keyboard focus. */
+.tool,.app-menu-button,.app-menu-item,.primary-button,.secondary-button,.dialog-close{transition:background-color .12s,border-color .12s,color .12s,filter .12s,transform .08s}
+.tool:not(.active):hover{background:var(--panel2);color:var(--blue)}
+.primary-button:hover{filter:brightness(1.07)}
+.primary-button:active,.secondary-button:active,.tool:active{transform:translateY(1px)}
+button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
+
+/* Readouts keep their width as digits change. */
+.map-status,.zoom-readout,.waypoint-coordinate-edit{font-variant-numeric:tabular-nums}
+
+dialog[open]{animation:dialog-in .14s ease-out}
+@keyframes dialog-in{from{opacity:0;transform:translateY(6px) scale(.99)}}
+@media (prefers-reduced-motion:reduce){dialog[open]{animation:none}.tool,.app-menu-button,.app-menu-item,.primary-button,.secondary-button,.dialog-close{transition:none}}
