@@ -172,8 +172,13 @@ body.map-picker-menu-open .map-toolbar,body.overlay-menu-open .map-toolbar{z-ind
 /* The Northstar mark lives with the object tree so the header starts with the project. */
 .dock-title{display:flex;align-items:center;gap:7px;min-width:0}
 .dock-brand{display:inline-flex;align-items:center;flex:0 0 auto}
-.dock-brandmark{width:20px;height:20px;border-radius:6px}
-.dock-brandmark svg{width:16px;height:16px}
+.dock-brandmark,.dark .dock-brandmark{width:20px;height:20px;border-radius:0;padding:0;background:none}
+.dock-brandmark svg{width:20px;height:20px}
+.dock-brandmark circle{fill:#fff}
+/* Dark mode: the dark arms of the star turn light so they stand off the panel. */
+.dark .dock-brandmark [fill="#132630"]{fill:#eef3f6}
+.dark .dock-brandmark [fill="#2c4656"]{fill:#a9bac7}
+.dark .dock-brandmark circle{fill:#17202b}
 .dock-section-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 /* Align the survey remove control with the object-tree visibility button. */

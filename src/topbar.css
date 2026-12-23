@@ -1,0 +1,33 @@
+/* One top bar: project, menus, drawing tools and actions share a single row. */
+.topbar{height:46px;gap:6px;padding:0 8px}
+.topbar .project-title{display:flex;max-width:220px;padding:0 4px;border-color:transparent;background:transparent}
+.dark .topbar .project-title{background:transparent;border-color:transparent}
+.topbar .project-title-label{display:none}
+.topbar .project-title .workspace-name-input{font-size:13px}
+.topbar .app-menu-button{font-size:13px;padding:7px 8px;gap:6px}
+.topbar-tools{display:flex;align-items:center;gap:6px;margin:0 auto}
+.topbar-tools .tool-group{gap:2px;padding:2px;border-radius:9px;background:var(--panel2)}
+.topbar-tools .tool{flex-direction:row;gap:5px;min-width:32px;height:30px;padding:0 7px}
+.topbar-tools .tool small{display:none;font-size:11.5px;white-space:nowrap}
+.topbar-tools .tool.active small{display:inline}
+.topbar-tools .tool-glyph,.topbar-tools .tool-glyph.material-symbols{width:20px;height:20px;font-size:19px;line-height:20px}
+.topbar-tools .close-line-button{height:30px;white-space:nowrap}
+.topbar .top-actions{margin-left:0;gap:4px}
+.topbar .primary-button{display:flex;align-items:center;gap:4px;height:30px;padding:0 10px;white-space:nowrap}
+.map-status .unit-control{margin-left:auto;height:20px;border:0;background:transparent}
+.map-status .unit-control-field>span{display:none}
+.map-status .unit-control-field select{height:18px}
+@media (max-width:1180px){
+  .topbar .project-title{max-width:150px}
+  .topbar .project-title-icon,.topbar .project-save small,.topbar .add-point-label{display:none}
+}
+@media (max-width:960px){
+  .topbar{gap:2px;padding:0 4px}
+  .topbar .app-menu-button{font-size:0;gap:2px;padding:6px}
+  .topbar .project-title{max-width:110px}
+  .topbar-tools .tool.active small,.topbar .divider{display:none}
+}
+/* The hint gives way first, so the status bar stays one line. */
+.map-status #statusText{flex:0 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.map-status .coord-readout,.map-status .geo-readout,.map-status .unit-control{flex:none;white-space:nowrap}
+.place-result.active{background:rgba(125,140,165,.22)}

@@ -1,5 +1,17 @@
 # Release notes
 
+## 0.1.21 — one top bar, address suggestions and a new icon
+
+- A new True North app icon and logo, with a dark mode version of the logo.
+- The two top bars are now one, giving the map more room. Units moved to the
+  status bar.
+- The search bar suggests addresses as you type and finds street addresses more
+  exactly. What you type there is sent to Esri's address service, or to the
+  OpenStreetMap-based Photon service when Esri has no answer.
+- Menus and the map picker close when you click outside them.
+- Address lookup on map click is now off by default. Turn it on in Settings.
+- The Stakeout tool was removed.
+
 ## 0.1.20 — languages, new survey tools and better parcel lines
 
 - Mexican Spanish, Chinese, Hindi, Arabic, French and Portuguese, including the

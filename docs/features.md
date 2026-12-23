@@ -83,6 +83,7 @@ Every behaviour in the web build, grouped by where the person meets it. The file
 
 - Coordinate search in five formats, centering the map and dropping a temporary pin that clears on the next search, Escape, or 30 seconds. `coords.js`, `app.js`
 - Address and place search through Nominatim, one request at a time, results cached for the session, multiple matches offered as a list. `app.js`
+- Suggestions while typing and exact address matches come from Esri's World Geocoder (no account), falling back to Photon. Coordinates are not sent. `suggest.js`
 - Assessor parcel address match: house number plus street words searched against the parcel service within about two kilometres of the geocoder answer or the ZIP, landing on the parcel center and naming the parcel and its APN. `parcels.js`, `app.js`
 
 ## 10. GNSS intake
@@ -173,7 +174,6 @@ The web build keeps all of this in `localStorage`. The desktop build keeps the p
 ## 19. Survey tools and conveniences
 
 - Deed entry from bearings or azimuths and distances, with closure error and precision. `tools.js`
-- Stakeout: distance, bearing and north/east offsets from the map center, a waypoint or the device location. `tools.js`
 - On-screen line table with copy and CSV export; terrain profile readout and CSV export. `tools.js`
 - Field photos on waypoints, kept on the computer and not in the project file. `tools.js`
 - Desktop only: save the visible USGS topographic or aerial area for offline use. `tools.js`

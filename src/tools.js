@@ -1,4 +1,4 @@
-/* Survey tools and conveniences: deed entry, stakeout, line table, profile
+/* Survey tools and conveniences: deed entry, line table, profile
    export, shortcuts, field photos and saving a map area for offline use.
    Loaded after app.js and shares its global scope. */
 (() => {
@@ -125,40 +125,7 @@
     };
   }
 
-  /* 2. Stakeout */
-  function stakeout() {
-    if (!S.points.length) return message('Add a waypoint first');
-    const target = pointById(S.selected) ? S.selected : S.points[0].id;
-    openDialog('Stakeout', '<label>Go to<select id="stakeTarget">' + options(pointOptions(), target) + '</select></label>' +
-      '<label>Measure from<select id="stakeFrom">' + options([['center', 'Map center'], ['gps', 'This device location']].concat(pointOptions()), 'center') + '</select></label>' +
-      '<div class="stake-readout"><b id="stakeDistance">—</b><span id="stakeBearing"></span><small id="stakeOffsets"></small></div><p class="feature-note" id="stakeNote">Phone and laptop location is approximate, not survey grade.</p>');
-    let gps = null, watch = null, last = '';
-    const update = () => {
-      const goal = pointById(body.querySelector('#stakeTarget').value);
-      const mode = body.querySelector('#stakeFrom').value;
-      const from = mode === 'center' ? S.center : mode === 'gps' ? gps : pointById(mode);
-      if (mode === 'gps' && watch === null) {
-        if (!navigator.geolocation) body.querySelector('#stakeNote').textContent = 'Location is not available on this computer.';
-        else watch = navigator.geolocation.watchPosition(p => { gps = { lat: p.coords.latitude, lon: p.coords.longitude }; update(); }, () => { body.querySelector('#stakeNote').textContent = 'Location is not available on this computer.'; }, { enableHighAccuracy: true });
-      }
-      const key = goal && from ? [goal.lat, goal.lon, from.lat, from.lon].join() : '';
-      if (key === last) return;
-      last = key;
-      if (!key) { body.querySelector('#stakeDistance').textContent = '—'; body.querySelector('#stakeBearing').textContent = ''; body.querySelector('#stakeOffsets').textContent = ''; return; }
-      const result = inverse(from, goal);
-      const rad = result.azi1 * Math.PI / 180;
-      const north = result.s12 * Math.cos(rad), east = result.s12 * Math.sin(rad);
-      body.querySelector('#stakeDistance').textContent = distance(result.s12);
-      body.querySelector('#stakeBearing').textContent = bearingText(result.azi1);
-      body.querySelector('#stakeOffsets').textContent = (north >= 0 ? 'N ' : 'S ') + distance(Math.abs(north)) + ' · ' + (east >= 0 ? 'E ' : 'W ') + distance(Math.abs(east));
-    };
-    body.onchange = update;
-    const timer = setInterval(update, 250);
-    cleanup = () => { clearInterval(timer); if (watch !== null) navigator.geolocation.clearWatch(watch); };
-    update();
-  }
-
-  /* 3. Line table */
+  /* 2. Line table */
   function lineRows(line) {
     const points = line.ids.map(pointById).filter(Boolean);
     const count = line.closed ? points.length : points.length - 1;
@@ -185,7 +152,7 @@
     update();
   }
 
-  /* 4. Terrain profile: a readout under the pointer and a CSV export. */
+  /* 3. Terrain profile: a readout under the pointer and a CSV export. */
   function decorateProfile(box, profile, pick) {
     const chart = box.querySelector('.terrain-profile-chart');
     if (!chart || !profile.samples.length) return;
@@ -323,7 +290,7 @@
     };
   }
 
-  /* 5. Shortcuts */
+  /* 4. Shortcuts */
   const SHORTCUTS = [['V', 'Select and pan'], ['L', 'Line'], ['B', 'Poly line'], ['P', 'Add point'], ['M', 'Measure'], ['C', 'Close the poly line'], ['D', 'Partition the selected parcel'], ['F', 'Fit project'], ['N', 'Reset to north'], ['Enter', 'Finish drawing'], ['Esc', 'Back out one step'], ['Delete', 'Remove the selection'], ['Ctrl / ⌘ + Z', 'Undo'], ['Ctrl / ⌘ + Y', 'Redo'], ['?', 'Keyboard shortcuts']];
   const shortcuts = () => openDialog('Keyboard shortcuts', SHORTCUTS.map(([k, v]) => '<div class="shortcut-row"><kbd translate="no">' + k + '</kbd><span>' + v + '</span></div>').join(''));
   window.addEventListener('keydown', e => {
@@ -337,7 +304,6 @@
   /* Tools menu entries */
   const menu = document.querySelector('#toolsMenuPanel');
   const entries = [['deed', 'edit_note', 'Deed entry', 'Draw a parcel from bearings and distances', deed],
-    ['stakeout', 'my_location', 'Stakeout', 'Distance and direction to a waypoint', stakeout],
     ['table', 'table_rows', 'Line table', 'Every side with its bearing and length', lineTable],
     ['offline', 'download_for_offline', 'Save map area', 'Keep this map for use without a connection', offline],
     ['keys', 'keyboard', 'Keyboard shortcuts', 'The keys for drawing and moving around', shortcuts]];
