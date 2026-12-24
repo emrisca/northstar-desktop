@@ -33,20 +33,11 @@ dialog:not([open]){display:none!important}
 .dock-splitter{display:block!important;grid-column:2!important;grid-row:1!important}
 .main-area{grid-column:3!important;grid-row:1!important}
 
-/* Collapsed dock: the dock folds into a slim rail on the left edge so it can be reopened. */
-.workspace.dock-collapsed{grid-template-columns:30px 0 minmax(0,1fr)!important}
+/* Collapsed dock: the map takes the full width; the top-bar button brings the dock back. */
+.workspace.dock-collapsed{grid-template-columns:0 0 minmax(0,1fr)!important}
 .workspace.dock-collapsed .left-panel,
 .workspace.dock-collapsed .dock-splitter{display:none!important}
 .dock-header{display:flex;align-items:center}
-.dock-rail:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
-
-.dock-rail{display:none;grid-column:1;grid-row:1;flex-direction:column;align-items:center;gap:10px;width:30px;padding:12px 0;margin:0;border:0;border-right:1px solid var(--line);background:var(--panel);color:var(--soft);cursor:pointer}
-.dock-rail .material-symbols{font-size:20px}
-.dock-rail small{writing-mode:vertical-rl;transform:rotate(180deg);font-size:10.5px;font-weight:700;letter-spacing:.08em}
-.dock-rail:hover{color:var(--blue);background:var(--blue2)}
-.workspace.dock-collapsed .dock-rail{display:flex}
-
-@media (max-width:760px){.dock-rail{display:none!important}}
 
 /* Dock section visibility: hidden sections leave the grid, so the others take the space. */
 .dock-off{display:none!important}

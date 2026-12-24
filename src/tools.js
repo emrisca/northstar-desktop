@@ -37,19 +37,63 @@
     return { azimuth, length: +length };
   }
 
-  function traverse(start, calls, metresPerUnit, rotation) {
-    const stations = [start];
-    let perimeter = 0;
-    for (const call of calls) {
-      const from = stations[stations.length - 1];
-      const next = geod().Direct(from.lat, from.lon, call.azimuth + rotation, call.length * metresPerUnit);
-      stations.push({ lat: next.lat2, lon: next.lon2 });
-      perimeter += call.length * metresPerUnit;
-    }
-    const misclosure = inverse(stations[stations.length - 1], start).s12;
-    return { stations, perimeter, misclosure };
+  /* One line of a deed: a straight call or a curve. */
+  function parseCourse(line) {
+    const curve = window.northstarCogo.parseCurve(line, parseCall);
+    if (!curve) return parseCall(line);
+    return Object.keys(curve.parts).length === 2 ? curve : null;
   }
-  window.northstarTraverse = { parseCall, traverse, bearingText };
+
+  /* Lengths are in `metresPerUnit`. `method` shares any closing error among the
+     courses; `target` is where the last course should end (the start, if none). */
+  function traverse(start, calls, metresPerUnit, rotation, method, target) {
+    const cogo = window.northstarCogo;
+    let courses = [], tangent = null;
+    for (const call of calls) {
+      if (!call.turn) {
+        tangent = call.azimuth + rotation;
+        courses.push({ azimuth: tangent, length: call.length * metresPerUnit });
+        continue;
+      }
+      const size = {};
+      for (const [key, value] of Object.entries(call.parts)) size[key] = key === 'delta' ? value : value * metresPerUnit;
+      const curve = cogo.curveElements(size);
+      const sign = call.turn === 'L' ? -1 : 1;
+      if (!curve) return { error: courses.length + 1 };
+      const azimuth = call.chordAzimuth !== undefined ? call.chordAzimuth + rotation : tangent === null ? null : tangent + sign * curve.delta / 2;
+      if (azimuth === null) return { error: courses.length + 1 };
+      tangent = azimuth + sign * curve.delta / 2;
+      courses.push({ azimuth, length: curve.chord, turn: call.turn, delta: curve.delta });
+    }
+    const end = target || start;
+    const run = list => {
+      const stations = [start];
+      for (const course of list) {
+        const from = stations[stations.length - 1];
+        const next = geod().Direct(from.lat, from.lon, course.azimuth, course.length);
+        stations.push({ lat: next.lat2, lon: next.lon2 });
+      }
+      return stations;
+    };
+    const perimeter = courses.reduce((sum, c) => sum + (c.turn ? c.length * (c.delta * Math.PI / 360) / Math.sin(c.delta * Math.PI / 360) : c.length), 0);
+    let stations = run(courses);
+    const misclosure = inverse(stations[stations.length - 1], end).s12;
+    if (method) {
+      const way = target ? inverse(start, target) : { s12: 0, azi1: 0 };
+      const closing = { x: way.s12 * Math.sin(way.azi1 * Math.PI / 180), y: way.s12 * Math.cos(way.azi1 * Math.PI / 180) };
+      courses = cogo.adjustTraverse(courses, method, closing).map((leg, i) => ({ ...courses[i], ...leg }));
+      stations = run(courses);
+    }
+    // Curve vertices, worked out after any adjustment.
+    const arcs = courses.map((c, i) => {
+      if (!c.turn) return null;
+      const radius = c.length / (2 * Math.sin(c.delta * Math.PI / 360));
+      const arc = cogo.arcFromChord(stations[i], c.azimuth, { radius, delta: c.delta, chord: c.length }, c.turn);
+      return { radius, delta: c.delta, turn: c.turn, mids: arc.points.slice(0, -1) };
+    });
+    return { stations, perimeter, misclosure, arcs };
+  }
+  window.northstarTraverse = { parseCall, parseCourse, traverse, bearingText };
 
   /* One shared dialog. It is not modal, so the map stays usable beside it. */
   const dialog = document.createElement('dialog');
@@ -65,12 +109,13 @@
   function openDialog(title, html) {
     closeDialog();
     cleanup?.(); cleanup = null;
+    body.oninput = body.onchange = null;
     dialog.querySelector('h2').textContent = title;
     body.innerHTML = html;
     dialog.show();
   }
   const options = (items, selected) => items.map(([v, l, user]) => '<option value="' + esc(v) + '"' + (v === selected ? ' selected' : '') + (user ? ' translate="no"' : '') + '>' + esc(l) + '</option>').join('');
-  const pointOptions = selected => S.points.map(p => [p.id, p.name, true]);
+  const pointOptions = selected => S.points.filter(p => !p.arc).map(p => [p.id, p.name, true]);
 
   /* 1. Deed entry */
   function deed() {
@@ -79,14 +124,17 @@
     openDialog('Deed entry', '<label>Start at<select id="deedStart">' + options([['', 'Map center']].concat(pointOptions()), pointById(S.selected) ? S.selected : '') + '</select></label>' +
       '<label>Distance unit<select id="deedUnit">' + options(units, ['ft', 'usft', 'm'].includes(lengthUnit()) ? lengthUnit() : 'ft') + '</select></label>' +
       '<label>Bearing rotation (degrees, east positive)<input id="deedRotation" type="number" step="0.01" value="0"></label>' +
+      '<label>End on<select id="deedEnd">' + options([['', 'The start point']].concat(pointOptions())) + '</select></label>' +
+      '<label>Adjust closing error<select id="deedAdjust">' + options([['', 'No adjustment'], ['compass', 'Compass (Bowditch) rule'], ['transit', 'Transit rule']], '') + '</select></label>' +
       '<label>One call per line<textarea id="deedCalls" rows="7" spellcheck="false" placeholder="N 45°30\'00&quot; E 120.00&#10;S 44°30\'00&quot; E 80.00"></textarea></label>' +
       '<div class="feature-result" id="deedResult"></div><button type="button" class="primary-button" id="deedCreate" disabled>Draw on map</button>' +
+      '<p class="feature-note">Curves: <code translate="no">curve right radius 250 length 80</code>. Add <code translate="no">chord N 45 E</code> if the curve is not tangent to the call before it.</p>' +
       '<p class="feature-note">Bearings are treated as true bearings. Use the rotation for magnetic declination or an old basis of bearings.</p>');
     let plan = null;
     const update = () => {
       const lines = body.querySelector('#deedCalls').value.split('\n').map(l => l.trim()).filter(Boolean);
-      const calls = lines.map(parseCall);
-      const bad = calls.findIndex(c => !c || !c.length);
+      const calls = lines.map(parseCourse);
+      const bad = calls.findIndex(c => !c || (!c.turn && !c.length));
       const out = body.querySelector('#deedResult');
       const picked = pointById(body.querySelector('#deedStart').value);
       plan = null;
@@ -94,28 +142,42 @@
       else if (bad >= 0) out.textContent = 'Could not read call ' + (bad + 1);
       else {
         const start = picked ? { lat: picked.lat, lon: picked.lon } : { lat: S.center.lat, lon: S.center.lon };
-        plan = { picked, ...traverse(start, calls, metres[body.querySelector('#deedUnit').value], +body.querySelector('#deedRotation').value || 0) };
+        const target = pointById(body.querySelector('#deedEnd').value);
+        const method = body.querySelector('#deedAdjust').value;
+        const result = traverse(start, calls, metres[body.querySelector('#deedUnit').value], +body.querySelector('#deedRotation').value || 0, method, target);
+        if (result.error) { out.textContent = 'Could not read call ' + result.error; body.querySelector('#deedCreate').disabled = true; return; }
+        plan = { picked, target, ...result };
         const ratio = plan.misclosure > 0.001 ? '1:' + Math.round(plan.perimeter / plan.misclosure).toLocaleString('en-US') : 'exact';
-        plan.closes = calls.length >= 3 && plan.misclosure <= Math.max(0.3, plan.perimeter / 500);
+        plan.closes = !target && calls.length >= (calls.some(c => c.turn) ? 2 : 3) && (method ? true : plan.misclosure <= Math.max(0.3, plan.perimeter / 500));
         const rows = [['Calls', String(calls.length)], ['Total length', distance(plan.perimeter)], ['Misses closing by', distance(plan.misclosure)], ['Precision', ratio]];
-        if (plan.closes) rows.push(['Area', formatUnitValue(northstarGeodesy.areaSquareMeters('geographiclib', plan.stations.slice(0, -1).map(p => [p.lon, p.lat])), measureUnit('area'))]);
-        out.innerHTML = rows.map(([k, v]) => '<div class="coord-pair"><span>' + k + '</span><b>' + esc(v) + '</b></div>').join('') + (plan.closes ? '' : '<p>The calls do not close, so an open line will be drawn.</p>');
+        if (plan.closes) rows.push(['Area', formatUnitValue(northstarGeodesy.areaSquareMeters('geographiclib', plan.stations.slice(0, -1).flatMap((p, i) => [p, ...(plan.arcs[i]?.mids || [])]).map(p => [p.lon, p.lat])), measureUnit('area'))]);
+        out.innerHTML = rows.map(([k, v]) => '<div class="coord-pair"><span>' + k + '</span><b>' + esc(v) + '</b></div>').join('') + (plan.closes || target ? '' : '<p>The calls do not close, so an open line will be drawn.</p>');
       }
       body.querySelector('#deedCreate').disabled = !plan;
     };
     body.oninput = update;
     body.querySelector('#deedCreate').onclick = () => {
       if (!plan) return;
-      const stations = plan.closes ? plan.stations.slice(0, -1) : plan.stations;
+      const stations = plan.closes || plan.target ? plan.stations.slice(0, -1) : plan.stations;
       const stamp = Date.now();
-      const base = S.points.length;
-      const ids = stations.map((station, i) => {
-        if (!i && plan.picked) return plan.picked.id;
-        const point = { id: 'deed-' + stamp + '-' + i, name: 'Point ' + String(base + i + 1).padStart(3, '0'), lat: station.lat, lon: station.lon, symbol: pointSymbolValue(), showLabel: false };
+      let added = 0;
+      const create = (place, extra) => {
+        const point = { id: 'deed-' + stamp + '-' + added++, name: 'Point ' + String(S.points.filter(p => !p.arc).length + 1).padStart(3, '0'), lat: place.lat, lon: place.lon, symbol: pointSymbolValue(), showLabel: false, ...extra };
         S.points.push(point);
         return point.id;
+      };
+      const corners = stations.map((station, i) => !i && plan.picked ? plan.picked.id : create(station));
+      if (plan.target) corners.push(plan.target.id);
+      const ids = [], curves = [];
+      corners.forEach((id, i) => {
+        ids.push(id);
+        const arc = plan.arcs[i];
+        if (!arc) return;
+        const mids = arc.mids.map(place => create(place, { arc: true, name: 'Curve point' }));
+        ids.push(...mids);
+        curves.push({ from: id, to: corners[(i + 1) % corners.length], mids, radius: arc.radius, delta: arc.delta, turn: arc.turn });
       });
-      const line = { id: nextLineId(), name: 'Deed ' + (S.lines.length + 1), ids, closed: plan.closes };
+      const line = { id: nextLineId(), name: 'Deed ' + (S.lines.length + 1), ids, closed: plan.closes, curves };
       S.lines.push(line);
       S.selected = line.id;
       pushHistory('deed entry'); save(); refreshTree(); list(); inspect(); draw();
@@ -127,19 +189,16 @@
 
   /* 2. Line table */
   function lineRows(line) {
-    const points = line.ids.map(pointById).filter(Boolean);
-    const count = line.closed ? points.length : points.length - 1;
-    return Array.from({ length: Math.max(0, count) }, (_, i) => {
-      const a = points[i], b = points[(i + 1) % points.length], r = inverse(a, b);
-      return [line.name, a.name, b.name, bearingText(r.azi1), distance(r.s12)];
-    });
+    return window.northstarOffice.lineCourses(line).map(c => [line.name, c.from.name, c.to.name,
+      bearingText(c.azimuth), distance(c.curve ? c.curve.length : c.length),
+      c.curve ? (c.curve.turn === 'L' ? 'L ' : 'R ') + 'R=' + distance(c.curve.radius) + ' Δ=' + window.northstarCogo.dms(c.curve.delta) : '']);
   }
   const csvCell = v => { const t = String(v); return /[",\n]|^[=+\-@]/.test(t) ? '"' + (/^[=+\-@]/.test(t) ? "'" : '') + t.replace(/"/g, '""') + '"' : t; };
   function lineTable() {
     if (!S.lines.length) return message('Draw a line first');
     const selected = S.lines.some(l => l.id === S.selected) ? S.selected : '';
     openDialog('Line table', '<label>Line<select id="tableLine">' + options([['', 'All lines']].concat(S.lines.map(l => [l.id, l.name, true])), selected) + '</select></label><div class="feature-table"></div><div class="feature-actions"><button type="button" class="secondary-button" id="tableCopy">Copy</button><button type="button" class="secondary-button" id="tableExport">Export CSV</button></div>');
-    const heads = ['Line', 'From', 'To', 'Bearing', 'Distance'];
+    const heads = ['Line', 'From', 'To', 'Bearing', 'Distance', 'Curve'];
     let rows = [];
     const update = () => {
       const id = body.querySelector('#tableLine').value;
@@ -307,7 +366,8 @@
     ['table', 'table_rows', 'Line table', 'Every side with its bearing and length', lineTable],
     ['offline', 'download_for_offline', 'Save map area', 'Keep this map for use without a connection', offline],
     ['keys', 'keyboard', 'Keyboard shortcuts', 'The keys for drawing and moving around', shortcuts]];
-  menu.insertAdjacentHTML('beforeend', '<div class="app-menu-sep"></div>' + entries.map(([id, icon, name, hint]) => '<button class="app-menu-item" role="menuitem" data-feature="' + id + '"><span class="material-symbols">' + icon + '</span><span><b>' + name + '</b><small>' + hint + '</small></span></button>').join(''));
+  const entryButton = ([id, icon, name, hint]) => '<button class="app-menu-item" role="menuitem" data-feature="' + id + '"><span class="material-symbols">' + icon + '</span><span><b>' + name + '</b><small>' + hint + '</small></span></button>';
+  menu.insertAdjacentHTML('beforeend', '<div class="app-menu-sep"></div>' + entries.map(entryButton).join(''));
   menu.addEventListener('click', e => {
     const item = e.target.closest('[data-feature]');
     if (!item) return;
@@ -315,5 +375,10 @@
     document.querySelector('#toolsMenuBtn').setAttribute('aria-expanded', 'false');
     entries.find(entry => entry[0] === item.dataset.feature)[4]();
   });
-  window.northstarFeatures = { decorateProfile };
+  function addTools(more) {
+    entries.push(...more);
+    const before = menu.querySelector('[data-feature="offline"]');
+    before.insertAdjacentHTML('beforebegin', more.map(entryButton).join(''));
+  }
+  window.northstarFeatures = { decorateProfile, openDialog, closeDialog, addTools, body, onClose: fn => { cleanup = fn; } };
 })();

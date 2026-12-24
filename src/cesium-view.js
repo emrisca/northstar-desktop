@@ -122,21 +122,62 @@
   }
 
   // Parcel lines, draped on the ground. parcels.js hands over GeoJSON, or null to clear.
-  function showParcels(data) {
+  // They are one batched primitive, and the old one stays up until the new one is
+  // built, so the lines do not blink as the view moves.
+  let parcelShown = null;
+  let parcelRequest = 0;
+  async function showParcels(data) {
     if (!viewer) return;
     const Cesium = window.Cesium;
-    if (!parcelSource) {
-      parcelSource = new Cesium.CustomDataSource('parcels');
-      viewer.dataSources.add(parcelSource);
-    }
-    parcelSource.entities.removeAll();
-    const material = Cesium.Color.fromCssColorString('#ff9100');
+    const request = ++parcelRequest;
+    const ground = viewer.scene.groundPrimitives;
+    const color = Cesium.ColorGeometryInstanceAttribute.fromColor(Cesium.Color.fromCssColorString('#ff9100'));
+    const instances = [];
     for (const feature of data?.features || []) {
       const g = feature.geometry;
       const polygons = !g ? [] : g.type === 'Polygon' ? [g.coordinates] : g.type === 'MultiPolygon' ? g.coordinates : [];
       for (const ring of polygons.flat()) {
-        parcelSource.entities.add({ polyline: { positions: Cesium.Cartesian3.fromDegreesArray(ring.flatMap(p => [p[0], p[1]])), width: 2.5, material, clampToGround: true } });
+        const positions = Cesium.Cartesian3.fromDegreesArray(ring.flatMap(p => [p[0], p[1]]));
+        if (positions.length > 1) instances.push(new Cesium.GeometryInstance({ geometry: new Cesium.GroundPolylineGeometry({ positions, width: 2.5 }), attributes: { color } }));
       }
+    }
+    if (!instances.length) {
+      if (parcelShown) ground.remove(parcelShown);
+      parcelShown = null;
+      viewer.scene.requestRender();
+      return;
+    }
+    await Cesium.GroundPolylinePrimitive.initializeTerrainHeights();
+    if (request !== parcelRequest || !viewer) return;
+    const next = ground.add(new Cesium.GroundPolylinePrimitive({ geometryInstances: instances, appearance: new Cesium.PolylineColorAppearance(), allowPicking: false }));
+    const previous = parcelShown;
+    parcelShown = next;
+    const stop = viewer.scene.postRender.addEventListener(() => {
+      if (next.isDestroyed() || next.ready) {
+        stop();
+        if (previous && !previous.isDestroyed()) ground.remove(previous);
+      }
+      viewer.scene.requestRender();
+    });
+    viewer.scene.requestRender();
+  }
+
+  // The parcel picked for information: a light wash and a slightly heavier edge.
+  let highlightSource = null;
+  function highlightParcel(geometry) {
+    if (!viewer) return;
+    const Cesium = window.Cesium;
+    if (!highlightSource) {
+      highlightSource = new Cesium.CustomDataSource('parcel-highlight');
+      viewer.dataSources.add(highlightSource);
+    }
+    highlightSource.entities.removeAll();
+    const polygons = !geometry ? [] : geometry.type === 'Polygon' ? [geometry.coordinates] : geometry.coordinates;
+    const color = Cesium.Color.fromCssColorString('#ffd60a');
+    for (const rings of polygons) {
+      const [outer, ...holes] = rings.map(ring => Cesium.Cartesian3.fromDegreesArray(ring.flatMap(p => [p[0], p[1]])));
+      highlightSource.entities.add({ polygon: { hierarchy: new Cesium.PolygonHierarchy(outer, holes.map(h => new Cesium.PolygonHierarchy(h))), material: color.withAlpha(0.28), classificationType: Cesium.ClassificationType.BOTH } });
+      for (const positions of [outer, ...holes]) highlightSource.entities.add({ polyline: { positions, width: 3.5, material: color, clampToGround: true } });
     }
     viewer.scene.requestRender();
   }
@@ -525,6 +566,7 @@
     let best = '';
     let bestDistance = radius;
     S.points.forEach((point) => {
+      if (point.arc) return;
       const lat = +point.lat;
       const lon = +point.lon;
       if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
@@ -820,7 +862,7 @@
 
     if (S.hidden?.points !== true) {
       S.points.forEach((point) => {
-        if (!Number.isFinite(+point.lat) || !Number.isFinite(+point.lon)) return;
+        if (point.arc || !Number.isFinite(+point.lat) || !Number.isFinite(+point.lon)) return;
         const selected = S.selected === point.id;
         const image = symbolImage(point, selected);
         put(seen, {
@@ -1162,6 +1204,8 @@
   }
 
   window.northstarCesium = {
+    highlightParcel,
+    tilted: () => !!viewer && tiltDegrees() <= 80,
     version: CESIUM_VERSION,
     isActive: () => active,
     syncOverlays,

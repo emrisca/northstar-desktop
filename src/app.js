@@ -15,7 +15,7 @@ S.measures=Array.isArray(S.measures)?S.measures.filter(m=>m&&m.a&&m.b).map(m=>({
 S.gnssJobs=Array.isArray(S.gnssJobs)?S.gnssJobs.filter(Boolean):[];
 S.lines=Array.isArray(S.lines)?S.lines.filter(Boolean):[];
 if(!S.lines.length&&S.boundary&&S.boundary.length)S.lines=[{id:'line-legacy',name:S.boundaryName||'Boundary',ids:S.boundary.filter(id=>S.points.some(p=>p.id===id)),closed:!!S.boundaryClosed}];
-S.lines=S.lines.map((l,i)=>{let ids=Array.isArray(l.ids)?l.ids.filter(id=>S.points.some(p=>p.id===id)):[];return{id:String(l.id||'line-'+(i+1)+'-'+Date.now()),name:String(l.name||'').trim()||'Boundary '+String(i+1),ids,closed:l.closed===true,color:l.color||'#21a67a',showAngles:l.showAngles===true}}).filter(l=>l.ids.length);
+S.lines=S.lines.map((l,i)=>{let ids=Array.isArray(l.ids)?l.ids.filter(id=>S.points.some(p=>p.id===id)):[];return{curves:Array.isArray(l.curves)?l.curves:[],id:String(l.id||'line-'+(i+1)+'-'+Date.now()),name:String(l.name||'').trim()||'Boundary '+String(i+1),ids,closed:l.closed===true,color:l.color||'#21a67a',showAngles:l.showAngles===true}}).filter(l=>l.ids.length);
 S.lines.forEach(l=>{if(l.closed&&l.ids.length<3)l.closed=false;if(!l.name)l.name='Boundary'});
 delete S.boundary;
 delete S.boundaryClosed;
@@ -95,7 +95,7 @@ $('#solutionInput').onchange=async e=>{const f=e.target.files[0];e.target.value=
 $('#mapPickerButton').onclick=()=>{let m=$('#mapPickerMenu'),open=m.classList.toggle('open');document.body.classList.toggle('map-picker-menu-open',open);$('#mapPickerButton').setAttribute('aria-expanded',String(open))};
 document.addEventListener('click',e=>{const b=e.target.closest('[data-renderer]');if(!b)return;let want=b.dataset.renderer;let vectorLayers=['openmaptiles','openTopoVector','positron','darkMatter','openHistoricalMap','ohmWoodblock','ohmJapaneseScroll','ohmRailway'];S.renderer=want;if(want==='globe'){if(window.northstarCesium)S.layer=window.northstarCesium.globeLayerFor(S.layer);syncMapPicker();save();if(window.northstarCesium&&!window.northstarCesium.isActive())window.northstarCesium.activate();message('Renderer: 3D globe');return}if(window.northstarCesium&&window.northstarCesium.isActive())window.northstarCesium.deactivate();if(map){if(S.layer==='openmaptiles'||vectorLayers.includes(S.layer))c.style.pointerEvents='auto';requestAnimationFrame(()=>map.invalidateSize({pan:false}))}syncMapPicker();draw();save();refreshBaseLayer();message(want==='vector'?'Renderer: 2D map':'Renderer: 3D globe')});
 $('#dockToggleBtn').onclick=()=>setDockCollapsed(!document.querySelector('.workspace').classList.contains('dock-collapsed'));
-$('#dockRail').onclick=()=>setDockCollapsed(false);
+
 if(localStorage.getItem('northstar-dock-collapsed')==='1')requestAnimationFrame(()=>setDockCollapsed(true));
 $('#parcelToggle').onclick=()=>{S.hidden.parcels=S.hidden.parcels===false;syncParcelOverlay();save();message(S.hidden.parcels?'Parcel lines hidden':'Parcel lines shown')};
 $('#overlayToggle').onclick=()=>setOverlayMenuOpen($('#overlayMenu').hidden);

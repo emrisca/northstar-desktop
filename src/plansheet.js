@@ -96,7 +96,10 @@
       return [main, other].map(([size, label]) => number(value / size, places.area) + ' ' + t(label));
     };
 
-    const byId = new Map(data.points.map((p, i) => [p.id, { ...p, no: i + 1 }]));
+    // Curve vertices shape the drawing but are not numbered or listed.
+    let number_ = 0;
+    const byId = new Map(data.points.map(p => [p.id, { ...p, no: p.arc ? '' : ++number_ }]));
+    const marked = () => [...byId.values()].filter(p => !p.arc);
     const lines = data.lines.map(line => ({ ...line, pts: line.ids.map(id => byId.get(id)).filter(Boolean) }))
       .filter(line => line.pts.length > 1);
 
@@ -182,7 +185,7 @@
       return true;
     };
     (data.features || []).forEach(ring => line(ring.map(([lon, lat]) => place({ lat, lon })), 0.5, { dash: [2, 3], close: true }));
-    for (const p of byId.values()) {
+    for (const p of marked()) {
       const q = place(p);
       solid.push([{ x: q.x - 3, y: q.y - 3 }, { x: q.x + 3, y: q.y - 3 }, { x: q.x + 3, y: q.y + 3 }, { x: q.x - 3, y: q.y + 3 }]);
     }
@@ -197,19 +200,30 @@
       const count = closed ? item.pts.length : item.pts.length - 1;
       let perimeter = 0;
       for (let i = 0; i < count; i++) {
-        const j = (i + 1) % item.pts.length;
-        const a = item.pts[i], b = item.pts[j], metresLong = length(a, b);
+        let j = (i + 1) % item.pts.length;
+        if (item.pts[i].arc) continue;
+        const a = item.pts[i];
+        // A curve is one course: its chord bearing and the length along the arc.
+        let metresLong = length(a, item.pts[j]), curved = false;
+        for (let k = i + 1; item.pts[j].arc && k < i + item.pts.length; k++) {
+          const next = (j + 1) % item.pts.length;
+          metresLong += length(item.pts[j], item.pts[next]);
+          j = next;
+          curved = true;
+        }
+        const b = item.pts[j];
         perimeter += metresLong;
         const key = [a.id, b.id].sort().join('|');
         if (drawn.has(key)) continue;
         drawn.add(key);
-        const course = { tag: 'L' + (courses.length + 1), from: a.no, to: b.no, bearing: bearing(azimuth(a, b), places.bearing), distance: distance(metresLong) };
+        const course = { tag: (curved ? 'C' : 'L') + (courses.length + 1), from: a.no, to: b.no, bearing: bearing(azimuth(a, b), places.bearing), distance: distance(metresLong) };
         courses.push(course);
         sides.push({ course, p: screen[i], q: screen[j] });
       }
       if (!closed) continue;
       // Interior angles, from the same geodesic bearings the courses print.
       item.pts.forEach((v, i) => {
+        if (v.arc) return;
         const prev = item.pts[(i - 1 + item.pts.length) % item.pts.length];
         const next = item.pts[(i + 1) % item.pts.length];
         // On screen y points down, so a positive shoelace sum is clockwise on the ground.
@@ -251,7 +265,7 @@
     }
 
     // Point numbers: around the symbol, stepping further out when crowded.
-    for (const p of byId.values()) {
+    for (const p of marked()) {
       const q = place(p), size = big ? 7.5 : 6.5;
       const at = (deg, reach) => {
         const c = Math.cos(deg * Math.PI / 180), k = Math.sin(deg * Math.PI / 180);
@@ -432,7 +446,7 @@
     const grid = data.grid;
     table(t('POINT TABLE') + (grid ? ' ' + t('- grid: {} ({}); grid values are not ground-scaled', grid.label, grid.unit) : ''),
       heads('No.', 'Name', 'Latitude', 'Longitude', 'Northing', 'Easting'), [1, 3, 2, 2, 2, 2],
-      [...byId.values()].map(p => {
+      marked().map(p => {
         const q = grid && grid.point(p);
         return [p.no, p.name, p.lat.toFixed(7), p.lon.toFixed(7), q ? q.northing.toFixed(3) : '-', q ? q.easting.toFixed(3) : '-'];
       }));

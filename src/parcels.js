@@ -11,7 +11,7 @@
 // extents so panning back is instant.
 (function () {
   const ZOOM_MIN = 12;
-  const FEATURE_MAX = 5000; // Services return 200 to 2,000 per request, so larger areas are paged.
+  const FEATURE_MAX = 8000; // Services return 200 to 2,000 per request, so larger areas are paged.
   const PAD = 0.2;          // Load a margin so small pans keep their lines.
   const QUERY_TIMEOUT = 25000;
   const CACHE_MAX = 10;
@@ -95,8 +95,12 @@
     const S = window.northstarApp && window.northstarApp.S;
     if (globe() && S && S.center) {
       const zoom = Number(S.zoom) || 15;
-      const lon = (360 / Math.pow(2, zoom)) * (window.innerWidth / 256) / 2;
-      const lat = lon * Math.cos(S.center.lat * Math.PI / 180) * (window.innerHeight / window.innerWidth);
+      // Size the request to the map itself: asking for more hits the feature limit and leaves gaps.
+      const size = document.querySelector('#mapWrap');
+      // A tilted camera reports a far-out zoom. Asking for all of that returns a scattered
+      // subset, so ask for the neighbourhood of the screen centre instead.
+      const lon = (360 / Math.pow(2, globe().tilted() ? Math.max(zoom, 16) : zoom)) * (size.clientWidth / 256) / 2;
+      const lat = lon * Math.cos(S.center.lat * Math.PI / 180) * (size.clientHeight / size.clientWidth);
       return { zoom, centre: { lat: S.center.lat, lng: S.center.lon }, view: [S.center.lon - lon, S.center.lat - lat, S.center.lon + lon, S.center.lat + lat] };
     }
     const b = map.getBounds();
@@ -354,5 +358,21 @@
     return lastMessage;
   }
 
-  window.northstarParcels = { sources, attach, setEnabled, setSource, refresh, currentSource, statusText, ZOOM_MIN };
+  // The one parcel under a point, with every attribute its service publishes.
+  async function at(lat, lon, signal) {
+    const chosen = selectedId === 'auto' ? sourcesAt(lat, lon) : [get(selectedId)].filter(Boolean);
+    let failure = null;
+    for (const src of chosen) {
+      const params = new URLSearchParams({ geometry: lon + ',' + lat, geometryType: 'esriGeometryPoint', inSR: '4326', outSR: '4326', spatialRel: 'esriSpatialRelIntersects', outFields: '*', returnGeometry: 'true', geometryPrecision: '7', f: 'geojson' });
+      try {
+        const data = await request(src.url + '/query?' + params, signal);
+        if (data.features.length) return { source: src, feature: data.features[0] };
+        failure = null;
+      } catch (err) { if (signal && signal.aborted) throw err; failure = err; }
+    }
+    if (failure) throw failure;
+    return null;
+  }
+
+  window.northstarParcels = { at, sources, attach, setEnabled, setSource, refresh, currentSource, statusText, ZOOM_MIN };
 })();
