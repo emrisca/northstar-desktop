@@ -1,5 +1,19 @@
 # Release notes
 
+## 0.1.22 — office survey tools and parcel details
+
+- Curves in deed entry and on a drawn side, intersections and resection, and
+  compass or transit traverse adjustment.
+- A draft legal description written from a closed parcel. A licensed surveyor
+  must check it before use.
+- Contours and volumes from point elevations, with optional USGS ground heights.
+- Place a scanned plat (PNG or JPG) over the map.
+- Import shapefiles and GeoPackages.
+- With parcel lines on, click a parcel to highlight it and see what the county
+  or state publishes about it.
+- Parcel lines in the 3D view load more evenly and no longer blink.
+- The strip left by a hidden side panel is gone.
+
 ## 0.1.21 — one top bar, address suggestions and a new icon
 
 - A new True North app icon and logo, with a dark mode version of the logo.
