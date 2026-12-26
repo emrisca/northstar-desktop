@@ -697,5 +697,18 @@
 "Transit rule": "Règle du transit",
 "Curve": "Courbe",
 "Curve point": "Point de courbe",
-"Close a parcel first": "Fermez d'abord une parcelle"
+"Close a parcel first": "Fermez d'abord une parcelle",
+"Continent outlines": "Contours des continents",
+"Coasts and borders between continents": "Côtes et limites entre continents",
+"Country borders": "Frontières des pays",
+"Natural Earth · works offline": "Natural Earth · fonctionne hors ligne",
+"State and province lines": "Limites des États et provinces",
+"Appear as you zoom in": "Apparaissent en zoomant",
+"County lines": "Limites des comtés",
+"U.S. only · appear closer in": "É.-U. seulement · apparaissent de plus près",
+"continent outlines": "contours des continents",
+"country borders": "frontières des pays",
+"state lines": "limites des États",
+"county lines": "limites des comtés",
+"Could not load the boundary lines.": "Impossible de charger les limites."
 };

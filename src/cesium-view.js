@@ -119,6 +119,67 @@
       viewer.imageryLayers.raiseToTop(layer);
     }
     viewer.scene.requestRender();
+    window.northstarBoundaries?.sync();
+  }
+
+  // Boundary outlines, one imagery layer per level. They are drawn into map tiles
+  // rather than as ground lines, which break into dashes over 3D terrain.
+  const boundaryShown = new Map();
+  function showBoundaries(level, lines) {
+    if (!viewer) return;
+    const layers = viewer.imageryLayers;
+    let entry = boundaryShown.get(level.key);
+    if (!lines) {
+      if (entry) { layers.remove(entry.layer); boundaryShown.delete(level.key); viewer.scene.requestRender(); }
+      return;
+    }
+    if (!entry) {
+      entry = { order: window.northstarBoundaries.levels.indexOf(level), layer: layers.addImageryProvider(boundaryTiles(level, lines)) };
+      boundaryShown.set(level.key, entry);
+    }
+    // Broader levels go on top, so they win where two run side by side.
+    [...boundaryShown.values()].sort((a, b) => b.order - a.order).forEach(e => layers.raiseToTop(e.layer));
+    viewer.scene.requestRender();
+  }
+  function boundaryTiles(level, lines) {
+    const Cesium = window.Cesium;
+    const size = 512;
+    // Lines as fractions of the Web Mercator world, each with its bounding box.
+    const paths = lines.map(line => {
+      const xy = new Float64Array(line.length);
+      let west = 1, east = 0, north = 1, south = 0;
+      for (let i = 0; i < line.length; i += 2) {
+        const sin = Math.sin(Math.max(-85.05, Math.min(85.05, line[i + 1])) * Math.PI / 180);
+        const x = (line[i] + 180) / 360, y = 0.5 - Math.log((1 + sin) / (1 - sin)) / (4 * Math.PI);
+        xy[i] = x; xy[i + 1] = y;
+        west = Math.min(west, x); east = Math.max(east, x); north = Math.min(north, y); south = Math.max(south, y);
+      }
+      return { xy, west, east, north, south };
+    });
+    const provider = new Cesium.UrlTemplateImageryProvider({
+      url: 'boundaries', tileWidth: size, tileHeight: size, maximumLevel: 18, tilingScheme: new Cesium.WebMercatorTilingScheme()
+    });
+    provider.requestImage = (column, row, zoom) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = size;
+      if (zoom < level.minZoom) return Promise.resolve(canvas);
+      const world = 2 ** zoom, pad = 4 / size / world;
+      const left = column / world, top = row / world, right = left + 1 / world, bottom = top + 1 / world;
+      const context = canvas.getContext('2d');
+      context.strokeStyle = level.color;
+      context.lineWidth = level.width * 1.6;
+      context.lineJoin = 'round';
+      context.beginPath();
+      for (const path of paths) {
+        if (path.east < left - pad || path.west > right + pad || path.south < top - pad || path.north > bottom + pad) continue;
+        const xy = path.xy;
+        context.moveTo((xy[0] - left) * world * size, (xy[1] - top) * world * size);
+        for (let i = 2; i < xy.length; i += 2) context.lineTo((xy[i] - left) * world * size, (xy[i + 1] - top) * world * size);
+      }
+      context.stroke();
+      return Promise.resolve(canvas);
+    };
+    return provider;
   }
 
   // Parcel lines, draped on the ground. parcels.js hands over GeoJSON, or null to clear.
@@ -422,6 +483,7 @@
     lastBaseLayer = target;
     viewer.imageryLayers.removeAll();
     overlayLayers.clear();
+    boundaryShown.clear();
     viewer.scene.globe.baseColor = window.Cesium.Color.fromCssColorString('#10151c');
     if (target === 'blank') {
       viewer.scene.globe.show = true;
@@ -1210,6 +1272,7 @@
     isActive: () => active,
     syncOverlays,
     showParcels,
+    showBoundaries,
     activate,
     deactivate,
     refreshTerrain,

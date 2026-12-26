@@ -722,5 +722,18 @@
 "Transit rule": "经纬仪法则",
 "Curve": "曲线",
 "Curve point": "曲线点",
-"Close a parcel first": "请先闭合地块"
+"Close a parcel first": "请先闭合地块",
+"Continent outlines": "大洲轮廓",
+"Coasts and borders between continents": "海岸线与洲际边界",
+"Country borders": "国界",
+"Natural Earth · works offline": "Natural Earth · 可离线使用",
+"State and province lines": "州和省界",
+"Appear as you zoom in": "放大后显示",
+"County lines": "县界",
+"U.S. only · appear closer in": "仅限美国 · 进一步放大后显示",
+"continent outlines": "大洲轮廓",
+"country borders": "国界",
+"state lines": "州界",
+"county lines": "县界",
+"Could not load the boundary lines.": "无法加载边界线。"
 };

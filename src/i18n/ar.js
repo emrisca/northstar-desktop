@@ -722,5 +722,18 @@
 "Transit rule": "قاعدة التيودوليت",
 "Curve": "منحنى",
 "Curve point": "نقطة منحنى",
-"Close a parcel first": "أغلق قطعة أولًا"
+"Close a parcel first": "أغلق قطعة أولًا",
+"Continent outlines": "حدود القارات",
+"Coasts and borders between continents": "السواحل والحدود بين القارات",
+"Country borders": "حدود الدول",
+"Natural Earth · works offline": "Natural Earth · يعمل دون اتصال",
+"State and province lines": "حدود الولايات والمقاطعات",
+"Appear as you zoom in": "تظهر عند التكبير",
+"County lines": "حدود المقاطعات الأمريكية",
+"U.S. only · appear closer in": "الولايات المتحدة فقط · تظهر عند تكبير أكثر",
+"continent outlines": "حدود القارات",
+"country borders": "حدود الدول",
+"state lines": "حدود الولايات",
+"county lines": "حدود المقاطعات",
+"Could not load the boundary lines.": "تعذر تحميل خطوط الحدود."
 };

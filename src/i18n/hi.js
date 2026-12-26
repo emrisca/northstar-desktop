@@ -722,5 +722,18 @@
 "Transit rule": "ट्रांज़िट नियम",
 "Curve": "वक्र",
 "Curve point": "वक्र बिंदु",
-"Close a parcel first": "पहले भूखंड बंद करें"
+"Close a parcel first": "पहले भूखंड बंद करें",
+"Continent outlines": "महाद्वीप रूपरेखा",
+"Coasts and borders between continents": "तट और महाद्वीपों के बीच की सीमाएँ",
+"Country borders": "देशों की सीमाएँ",
+"Natural Earth · works offline": "Natural Earth · ऑफ़लाइन चलता है",
+"State and province lines": "राज्य और प्रांत रेखाएँ",
+"Appear as you zoom in": "ज़ूम करने पर दिखती हैं",
+"County lines": "काउंटी रेखाएँ",
+"U.S. only · appear closer in": "केवल अमेरिका · और पास से दिखती हैं",
+"continent outlines": "महाद्वीप रूपरेखा",
+"country borders": "देशों की सीमाएँ",
+"state lines": "राज्य रेखाएँ",
+"county lines": "काउंटी रेखाएँ",
+"Could not load the boundary lines.": "सीमा रेखाएँ लोड नहीं हो सकीं।"
 };

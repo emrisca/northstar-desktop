@@ -32,7 +32,7 @@ S.boundaryName=S.boundaryName||'Boundary';
 try{baselineCore=baselineCore||coreState()}catch(e){baselineCore=coreState()}
 S.renderer=(S.renderer==='vector'||S.renderer==='globe')?S.renderer:'vector';
 S.overlays=S.overlays&&typeof S.overlays==='object'?S.overlays:{};
-S.overlays={terrain:typeof S.overlays.terrain==='string'?S.overlays.terrain:'',geology:!!S.overlays.geology,hydro:!!S.overlays.hydro,plss:!!S.overlays.plss,publicLands:!!S.overlays.publicLands};
+S.overlays={terrain:typeof S.overlays.terrain==='string'?S.overlays.terrain:'',geology:!!S.overlays.geology,hydro:!!S.overlays.hydro,plss:!!S.overlays.plss,publicLands:!!S.overlays.publicLands,continents:!!S.overlays.continents,countries:!!S.overlays.countries,states:!!S.overlays.states,counties:!!S.overlays.counties};
 S.overlayOpacity=S.overlayOpacity&&typeof S.overlayOpacity==='object'?S.overlayOpacity:{};
 S.overlayOpacity={terrain:Math.max(15,Math.min(100,Number(S.overlayOpacity.terrain)||75)),geology:Math.max(15,Math.min(100,Number(S.overlayOpacity.geology)||72)),hydro:Math.max(15,Math.min(100,Number(S.overlayOpacity.hydro)||90)),plss:Math.max(15,Math.min(100,Number(S.overlayOpacity.plss)||100)),publicLands:Math.max(15,Math.min(100,Number(S.overlayOpacity.publicLands)||42))};
 const OHM_STYLE_IDS=['openHistoricalMap','ohmWoodblock','ohmJapaneseScroll','ohmRailway'],OHM_STYLE_URLS={openHistoricalMap:'https://www.openhistoricalmap.org/map-styles/main/main.json',ohmWoodblock:'https://www.openhistoricalmap.org/map-styles/woodblock/woodblock.json',ohmJapaneseScroll:'https://www.openhistoricalmap.org/map-styles/japanese_scroll/japanese_scroll.json',ohmRailway:'https://www.openhistoricalmap.org/map-styles/railway/railway.json'};
@@ -101,7 +101,7 @@ $('#parcelToggle').onclick=()=>{S.hidden.parcels=S.hidden.parcels===false;syncPa
 $('#overlayToggle').onclick=()=>setOverlayMenuOpen($('#overlayMenu').hidden);
 window.addEventListener('resize',()=>{if(!$('#overlayMenu').hidden)positionOverlayMenu()});
 $('#terrainStyle').onchange=e=>{if(surveyOverlayLayers.terrain&&map.hasLayer(surveyOverlayLayers.terrain))map.removeLayer(surveyOverlayLayers.terrain);S.overlays.terrain=e.target.value;surveyOverlayLayers.terrain=null;if(e.target.value)surveyOverlayLayers.terrain=make3DEPOverlay(e.target.value);syncSurveyOverlays();syncSurveyOverlayControls();save();draw()};
-$$('[data-overlay]').forEach(el=>el.onchange=()=>{let key=el.dataset.overlay;S.overlays[key]=el.checked;syncSurveyOverlays();save();draw();message((el.checked?'Enabled ':'Hidden ')+({hydro:'water features',geology:'geology',plss:'PLSS sections',publicLands:'public lands'}[key]||key))});
+$$('[data-overlay]').forEach(el=>el.onchange=()=>{let key=el.dataset.overlay;S.overlays[key]=el.checked;syncSurveyOverlays();save();draw();message((el.checked?'Enabled ':'Hidden ')+({hydro:'water features',geology:'geology',plss:'PLSS sections',publicLands:'public lands',continents:'continent outlines',countries:'country borders',states:'state lines',counties:'county lines'}[key]||key))});
 $$('[data-opacity]').forEach(el=>el.oninput=()=>{let key=el.dataset.opacity;S.overlayOpacity[key]=+el.value;el.parentElement.querySelector('output').textContent=el.value+'%';syncSurveyOverlays();save()});
 $('#terrainOpacity').oninput=e=>{S.overlayOpacity.terrain=+e.target.value;$('#terrainOpacityValue').textContent=e.target.value+'%';syncSurveyOverlays();save()};
 $('#noaaCoastalButton').onclick=()=>window.open('https://coast.noaa.gov/dataviewer/#','_blank','noopener');
