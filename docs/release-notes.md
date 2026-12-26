@@ -1,5 +1,12 @@
 # Release notes
 
+## 0.1.23 — boundary outlines and a grayer dark mode
+
+- A boundaries overlay for continents, countries, states and provinces, and U.S.
+  counties, each in its own color. It works offline, in 2D and 3D. The lines are
+  generalized, for reference only and not for survey work.
+- Dark mode surfaces are now neutral gray instead of navy.
+
 ## 0.1.22 — office survey tools and parcel details
 
 - Curves in deed entry and on a drawn side, intersections and resection, and
